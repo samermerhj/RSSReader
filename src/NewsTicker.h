@@ -3,13 +3,10 @@
 
 #include <QWidget>
 #include <QLabel>
+#include <QTimer>
 #include <QPropertyAnimation>
 #include <QParallelAnimationGroup>
 #include <QStringList>
-#include <QTimer>
-#include <QMap>
-#include <QVBoxLayout>    // ✅ تمت الإضافة
-#include <QHBoxLayout>    // ✅ تمت الإضافة
 
 /**
  * Copyright (C) 2026 Samer Merhj <mjosak7@gmail.com>
@@ -33,27 +30,24 @@ class NewsTicker : public QWidget
 public:
     explicit NewsTicker(QWidget *parent = nullptr);
 
-    // تحديث الشريط بقائمة الأخبار والمصادر
-    void updateTicker(const QStringList &titles, const QStringList &sources, 
-                      const QStringList &pubDates = QStringList());
-    
-    // تعيين المصدر الحالي لعرض أخباره
+    // تحديث كامل (يستبدل القائمة الحالية)
+    void updateTicker(const QStringList &titles,
+                      const QStringList &sources,
+                      const QStringList &pubDates);
+
+    // 🔥 إضافة خبر واحد (للتحميل التدريجي)
+    void addNews(const QString &title, const QString &source, const QString &pubDate);
+
+    // تحديد المصدر الحالي
     void setCurrentSource(const QString &sourceName);
-    
-    // الحصول على المصدر الحالي
-    QString getCurrentSource() const { return currentSource; }
-    
+
     // بدء/إيقاف التشغيل التلقائي
     void startAutoPlay();
     void stopAutoPlay();
-    
-    // الانتقال للخبر التالي/السابق يدوياً
-    void nextNews();
-    void prevNews();
 
 signals:
-    void sourceChanged(const QString &sourceName);  // عندما ينتقل لمصدر آخر
-    void newsChanged(const QString &title);         // عند تغيير الخبر
+    void newsChanged(const QString &title);
+    void sourceChanged(const QString &source);
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
@@ -63,35 +57,32 @@ private slots:
     void onAnimationFinished();
 
 private:
-    // ------ عناصر الواجهة ------
-    QLabel *titleLabel;        // عنوان الخبر
-    QLabel *sourceLabel;       // المصدر + التاريخ
-    QWidget *contentWidget;    // حاوية النص (للحركة)
-    
-    // ------ الرسوم المتحركة ------
-    QPropertyAnimation *fadeOutAnim;
-    QPropertyAnimation *fadeInAnim;
-    QParallelAnimationGroup *animationGroup;
-    bool isAnimating;
-    
-    // ------ البيانات ------
+    void initUI();
+    void updateContent(const QString &title, const QString &source, const QString &pubDate);
+    void nextNews();
+    void prevNews();
+    void switchToNextSource();
+    bool isNewsRepeated(const QString &title) const;
+    QString extractMainSource(const QString &sourceList) const;
+    QString getUniqueSource(const QString &currentTitle) const;
+
+    QLabel *titleLabel;
+    QLabel *sourceLabel;
+    QWidget *contentWidget;
+
     QStringList titles;
     QStringList sources;
     QStringList pubDates;
-    QString currentSource;
+
     int currentIndex;
-    
-    // ------ التشغيل التلقائي ------
+    QString currentSource;
+    bool isAnimating;
+    int autoPlayInterval;
+
     QTimer *autoPlayTimer;
-    int autoPlayInterval;  // بالمللي ثانية
-    
-    // ------ دوال مساعدة ------
-    void initUI();
-    void updateContent(const QString &title, const QString &source, const QString &pubDate);
-    void switchToNextSource();
-    bool isNewsRepeated(const QString &title) const;
-    QString getUniqueSource(const QString &currentTitle) const;
-    QString extractMainSource(const QString &sourceList) const;
+    QPropertyAnimation *fadeOutAnim;
+    QPropertyAnimation *fadeInAnim;
+    QParallelAnimationGroup *animationGroup;
 };
 
 #endif // NEWSTICKER_H

@@ -3,6 +3,7 @@
 #include <QDebug>
 #include <QDir>
 #include <QDateTime>
+
 /**
  * Copyright (C) 2026 Samer Merhj <mjosak7@gmail.com>
  *
@@ -19,10 +20,13 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+
 DatabaseManager::DatabaseManager(const QString &dbPath, QObject *parent)
     : QObject(parent)
 {
-    // تجاهل dbPath الوارد واستخدم المسار الموحد
+    Q_UNUSED(dbPath);
+
+    // استخدام المسار الموحد من ResourceManager
     QString effectivePath = ResourceManager::getDataPath() + "/rss_archive.db";
     db = QSqlDatabase::addDatabase("QSQLITE");
     db.setDatabaseName(effectivePath);
@@ -60,6 +64,10 @@ void DatabaseManager::initDB()
         if (!query.exec(createSQL)) {
             qWarning() << "فشل إنشاء جدول news_archive:" << query.lastError().text();
         }
+
+        // 🔥 إنشاء فهرس على العنوان لتسريع البحث
+        QSqlQuery idxQuery(db);
+        idxQuery.exec("CREATE INDEX IF NOT EXISTS idx_news_title ON news_archive(title)");
     } else {
         // التأكد من وجود عمود image_url (للتحديث من إصدار سابق)
         if (!columnExists("news_archive", "image_url")) {
@@ -83,10 +91,10 @@ void DatabaseManager::initDB()
 
         // إدراج مصادر افتراضية (يمكن للمستخدم تعديلها لاحقاً)
         QList<QPair<QString, QString>> defaults = {
-        {"BBC علوم", "http://www.bbc.co.uk/arabic/scienceandtech/index.xml"},
-        {"روسيا اليوم", "https://arabic.rt.com/rss/"},
-        {"سكاي نيوز عربية", "https://www.skynewsarabia.com/rss"}
-    };
+            {"BBC علوم", "http://www.bbc.co.uk/arabic/scienceandtech/index.xml"},
+            {"روسيا اليوم", "https://arabic.rt.com/rss/"},
+            {"سكاي نيوز عربية", "https://www.skynewsarabia.com/rss"}
+        };
         for (const auto &pair : defaults) {
             addSource(pair.first, pair.second);
         }
@@ -254,6 +262,45 @@ QList<NewsItem> DatabaseManager::getLatestNews(int limit) const
         item.imageUrl = query.value(7).toString();
         items.append(item);
     }
+    return items;
+}
+
+// 🔥 البحث في الأرشيف
+QList<NewsItem> DatabaseManager::searchNews(const QString &query_text) const
+{
+    QList<NewsItem> items;
+    QString trimmed = query_text.trimmed();
+    if (trimmed.isEmpty()) return items;
+
+    QSqlQuery query(db);
+    query.prepare(R"(
+        SELECT id, source, title, description, link, pub_date, archive_date, image_url
+        FROM news_archive
+        WHERE title LIKE :query OR description LIKE :query
+        ORDER BY archive_date DESC, pub_date DESC
+        LIMIT 200
+    )");
+    query.bindValue(":query", "%" + trimmed + "%");
+
+    if (!query.exec()) {
+        qWarning() << "searchNews فشل:" << query.lastError().text();
+        return items;
+    }
+
+    while (query.next()) {
+        NewsItem item;
+        item.id = query.value(0).toInt();
+        item.source = query.value(1).toString();
+        item.title = query.value(2).toString();
+        item.description = query.value(3).toString();
+        item.link = query.value(4).toString();
+        item.pubDate = query.value(5).toString();
+        item.archiveDate = QDate::fromString(query.value(6).toString(), Qt::ISODate);
+        item.imageUrl = query.value(7).toString();
+        items.append(item);
+    }
+
+    qDebug() << "🔍 نتائج البحث عن" << trimmed << ":" << items.size() << "نتيجة";
     return items;
 }
 

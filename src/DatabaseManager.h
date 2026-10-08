@@ -9,6 +9,8 @@
 #include <QList>
 #include <QString>
 #include <QVariant>
+#include <QPair>
+#include <QStringList>
 
 /**
  * Copyright (C) 2026 Samer Merhj <mjosak7@gmail.com>
@@ -26,16 +28,16 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+
 struct NewsItem {
     int id = -1;
-    QString source;         // اسم المصدر أو قائمة المصادر مفصولة بفاصلة
+    QString source;
     QString title;
     QString description;
     QString link;
     QString pubDate;
     QDate archiveDate;
-    QStringList getDistinctDates() const;
-    QString imageUrl;       // رابط الصورة الرئيسية (اختياري)
+    QString imageUrl;
 };
 
 class DatabaseManager : public QObject
@@ -51,12 +53,15 @@ public:
     bool deleteSource(const QString &url);
 
     // ------ حفظ واسترجاع الأخبار ------
-    bool saveArticle(const NewsItem &item);              // يحفظ الخبر (يتجنب التكرار حسب الرابط)
+    bool saveArticle(const NewsItem &item);
     QList<NewsItem> getNewsByDate(const QDate &date) const;
     QList<NewsItem> getLatestNews(int limit = 100) const;
     QStringList getDistinctDates() const;
-    
-    // ------ (اختياري) حذف الأخبار القديمة ------ 
+
+    // 🔥 البحث في الأرشيف
+    QList<NewsItem> searchNews(const QString &query) const;
+
+    // ------ حذف الأخبار القديمة ------
     bool deleteOldNews(int daysToKeep = 30);
 
 private:

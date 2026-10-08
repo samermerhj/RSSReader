@@ -12,6 +12,7 @@
 #include <QShowEvent>
 #include <QLabel>
 #include <QMap>
+#include <QSet>
 #include "DatabaseManager.h"
 #include "NewsTicker.h"
 #include "MagazinePage.h"
@@ -19,6 +20,7 @@
 #include "SettingsDialog.h"
 #include "IconManager.h"
 #include "ImageDatabase.h"
+
 /**
  * Copyright (C) 2026 Samer Merhj <mjosak7@gmail.com>
  *
@@ -55,20 +57,20 @@ protected:
     void showEvent(QShowEvent *event) override;
 
 private slots:
-    // جلب الأخبار
+    // ========== جلب الأخبار ==========
     void loadFeeds();
+    void addArticleImmediately(const NewsItem &item);           // 🔥 التحميل التدريجي
     void onFeedFetched(const QString &sourceName, const QList<NewsItem> &articles);
     void onFetchError(const QString &sourceName, const QString &error);
-    void onAllFeedsFetched(const QList<NewsItem> &allArticles);
 
-    // إدارة المصادر
+    // ========== إدارة المصادر ==========
     void onSourceChanged(int index);
     void showAddSourceDialog();
     void deleteCurrentSource();
     void showPrevFeed();
     void showNextFeed();
 
-    // الأرشيف والمجلة
+    // ========== الأرشيف والمجلة ==========
     void showArchiveDialog();
     void showYesterdayNews();
     void saveCurrentNews();
@@ -76,14 +78,16 @@ private slots:
     void switchToMagazineMode();
     void checkMagazineTimes();
 
-    // أوضاع العرض
+    // ========== البحث ==========
+    void showSearchDialog();                                     // 🔥 جديد
+
+    // ========== أوضاع العرض ==========
     void autoRefresh();
     void showNormalMode();
     void showMagazineMode();
 
-    // الإعدادات
+    // ========== الإعدادات ==========
     void applySettings();
-    // حول
     void showAboutDialog();
 
 private:
@@ -93,12 +97,14 @@ private:
     QList<QPair<QString, QString>> sources;
     int currentSourceIndex;
     QList<NewsItem> currentArticles;
-    QList<NewsItem> allFetchedArticles;
     QList<NewsItem> groupedArticles;
 
     // ========== نظام التراكم الذكي ==========
-    QMap<QString, QList<NewsItem>> sourceNewsMap;   // آخر أخبار كل مصدر
-    QList<NewsItem> allDisplayedNews;               // القائمة المعروضة
+    QMap<QString, QList<NewsItem>> sourceNewsMap;               // آخر أخبار كل مصدر
+    QList<NewsItem> allDisplayedNews;                           // القائمة المعروضة
+
+    // ========== منع التكرار داخل المصدر ==========
+    QMap<QString, QSet<QString>> seenLinksPerSource;            // 🔥 جديد
 
     // ========== مكونات الواجهة الرئيسية ==========
     QWidget *titleBar;
@@ -122,7 +128,7 @@ private:
     QPushButton *moreBtn;
     QMenu *moreMenu;
     QLabel *statusLabel;
-    QLabel *statusIndicator;    // مؤشر الحالة (ضوء)
+    QLabel *statusIndicator;
 
     // ========== علبة النظام ==========
     QSystemTrayIcon *trayIcon;
