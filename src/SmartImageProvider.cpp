@@ -1,6 +1,6 @@
 #include "SmartImageProvider.h"
 #include "IconManager.h"
-#include "ResourceManager.h"
+#include "ResourceManager.h"  // 🔥 تمت الإضافة
 #include <QPainter>
 #include <QSvgRenderer>
 #include <QDir>
@@ -46,6 +46,7 @@ SmartImageProvider::SmartImageProvider(QObject *parent) : QObject(parent)
     loadMappingsFromJson();
 }
 
+// 🔥 تم التعديل لاستخدام ResourceManager
 QString SmartImageProvider::resourcesPath()
 {
     return ResourceManager::getWritableResourcesPath() + "/";
@@ -57,9 +58,11 @@ void SmartImageProvider::loadMappingsFromJson()
     QString jsonPath = resourcesPath() + "icon_mappings.json";
     QFile file(jsonPath);
     if (file.open(QIODevice::ReadOnly)) { data = file.readAll(); file.close(); loaded = true; }
-
+    
+    // 🔥 تم إزالة البحث عن ":/resources/" لأننا لم نعد نستخدم الموارد المضمنة
     if (!loaded) {
         qWarning() << "SmartImageProvider: لم يتم العثور على icon_mappings.json. سيتم استخدام قائمة افتراضية.";
+        // القائمة الافتراضية القديمة لا تزال تعمل كحالة طوارئ
         allKeywords["oil"] = QStringList() << "نفط" << "بترول" << "غاز" << "طاقة" << "oil" << "petroleum" << "gas" << "energy";
         allKeywords["football"] = QStringList() << "كرة" << "مباراة" << "فيفا" << "كأس" << "دوري" << "football" << "soccer" << "match";
         allKeywords["war"] = QStringList() << "حرب" << "قصف" << "جيش" << "طائرة" << "صاروخ" << "عسكري" << "war" << "military" << "army";
@@ -78,6 +81,7 @@ void SmartImageProvider::loadMappingsFromJson()
         QJsonObject obj = val.toObject();
         QString iconName = obj.value("icon").toString();
         QStringList keywords;
+        // قراءة البنية الجديدة
         QJsonObject langs = obj.value("languages").toObject();
         for (const QString &lang : langs.keys()) {
             QJsonObject langObj = langs[lang].toObject();
@@ -129,6 +133,7 @@ QStringList SmartImageProvider::getTopIcons(const QString &text, int maxCount) c
     return topIcons;
 }
 
+// 🔥 تم إزالة البحث عن ":/resources/" نهائياً
 bool SmartImageProvider::tryLoadSvg(const QString &iconName, QPixmap &outPixmap, int width, int height) const
 {
     QString filePath = SmartImageProvider::resourcesPath() + "images/news_icons/" + iconName + ".svg";
@@ -146,6 +151,7 @@ bool SmartImageProvider::tryLoadSvg(const QString &iconName, QPixmap &outPixmap,
     return false;
 }
 
+// 🔥 تم إزالة البحث عن ":/resources/" نهائياً
 bool SmartImageProvider::loadBackgroundSvg(const QString &category, QPixmap &outPixmap, int width, int height) const
 {
     QMap<QString, QString> bgFiles = {
@@ -169,7 +175,7 @@ bool SmartImageProvider::loadBackgroundSvg(const QString &category, QPixmap &out
     return false;
 }
 
-// ---------- دالة التعلم من التصحيح ----------
+// ---------- دالة التعلم من التصحيح (متوافقة مع البنية الجديدة) ----------
 void SmartImageProvider::learnFromNews(const NewsItem &item, const QString &correctCategory, const QString &langCode)
 {
     QString fullText = item.title + " " + item.description;
@@ -254,9 +260,6 @@ void SmartImageProvider::drawColoredCircle(QPainter &p, const QRect &r, const QC
     p.restore();
 }
 
-// ============================================================
-// 🔥 تخزين الخلفيات مؤقتاً (لتحسين الأداء)
-// ============================================================
 QPixmap SmartImageProvider::getImageForNews(const NewsItem &item, int width, int height, const QString &langCode)
 {
     QString category = IconManager::instance()->classifyNews(item.title, item.description, langCode);
@@ -271,27 +274,14 @@ QPixmap SmartImageProvider::getImageForNews(const NewsItem &item, int width, int
     else if (category == "culture") iconName = "culture";
     else iconName = "default";
 
-    // 🔥 التخزين المؤقت للخلفيات لكل تصنيف
-    static QMap<QString, QPixmap> backgroundCache;
-    QString cacheKey = QString("%1_%2_%3").arg(category).arg(width).arg(height);
-
-    QPixmap background;
-    if (backgroundCache.contains(cacheKey)) {
-        // استخدام الخلفية المخزنة مؤقتاً (سريع جداً)
-        background = backgroundCache[cacheKey];
-    } else {
-        // إنشاء الخلفية مرة واحدة لكل تصنيف
-        background = QPixmap(width, height);
-        if (!loadBackgroundSvg(category, background, width, height)) {
-            QPainter bgPainter(&background);
-            drawCategoryBackground(bgPainter, category, width, height);
-            bgPainter.end();
-        }
-        backgroundCache[cacheKey] = background;
+    QPixmap background(width, height);
+    if (!loadBackgroundSvg(category, background, width, height)) {
+        QPainter bgPainter(&background);
+        drawCategoryBackground(bgPainter, category, width, height);
+        bgPainter.end();
     }
 
-    // 🔥 نسخة جديدة من الخلفية (حتى لا نعدل الأصل المخزن)
-    QPixmap finalImage = background.copy();
+    QPixmap finalImage = background;
     QPainter finalPainter(&finalImage);
     finalPainter.setRenderHint(QPainter::Antialiasing);
 

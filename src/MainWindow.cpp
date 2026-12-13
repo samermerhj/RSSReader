@@ -1,5 +1,6 @@
 #include "MainWindow.h"
-#include "SearchDialog.h"
+#include "EspeakVoiceReader.h"
+#include "PiperVoiceReader.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -33,6 +34,7 @@
 #include <QTextEdit>
 #include <QClipboard>
 #include <QDir>
+#include "SearchDialog.h"
 
 /**
  * Copyright (C) 2026 Samer Merhj <mjosak7@gmail.com>
@@ -60,7 +62,6 @@ static QString detectLanguage(const QString &text)
     }
     return "en";
 }
-
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
     , currentSourceIndex(0)
@@ -81,16 +82,30 @@ MainWindow::MainWindow(QWidget *parent)
     setWindowTitle(tr("RSS Reader - Advanced Electronic Newspaper"));
 
     dbManager = new DatabaseManager("rss_archive.db", this);
-    fetcher = new RSSFetcher(this);
-
-    // 🔥 ربط الإشارات (بعد فصل الحفظ عن الجلب)
-    connect(fetcher, &RSSFetcher::articleReady, this, &MainWindow::addArticleImmediately);
+    fetcher = new RSSFetcher(dbManager, this);
     connect(fetcher, &RSSFetcher::feedFetched, this, &MainWindow::onFeedFetched);
     connect(fetcher, &RSSFetcher::fetchError, this, &MainWindow::onFetchError);
+    connect(fetcher, &RSSFetcher::allFeedsFetched, this, &MainWindow::onAllFeedsFetched);
 
     IconManager::instance();
     ImageDatabase::instance();
-
+    
+    
+    // 🔥 🔥 🔥 هنا بالضبط 🔥 🔥 🔥
+    // إنشاء القارئ الصوتي (قابل للاستبدال بأي تقنية أخرى)
+   // ========== تهيئة القارئ الصوتي ==========
+    voiceReader = nullptr;
+    voiceEnabled = QSettings("MyCompany", "RSSReader")
+                       .value("voiceEnabled", false).toBool();
+    createVoiceReaderFromSettings();
+    
+     // ✨ طبّق إعداد التشكيل على Piper
+    if (auto *piper = qobject_cast<PiperVoiceReader*>(voiceReader)) {
+        QSettings vs("MyCompany", "RSSReader");
+        piper->setTashkeelEnabled(vs.value("voice/tashkeel", true).toBool());
+    }
+    
+   
     initUI();
 
     sources = dbManager->getSources();
@@ -99,14 +114,18 @@ MainWindow::MainWindow(QWidget *parent)
     // ---------- أيقونة التطبيق وعلبة النظام ----------
     QIcon appIcon;
 
+// 1. حاول تحميل الأيقونة من الملف (إذا كانت موجودة)
     QString iconPath = QDir::homePath() + "/rsss/resources/tray_icon.svg";
     if (QFile::exists(iconPath)) {
-        appIcon = QIcon(iconPath);
+    appIcon = QIcon(iconPath);
     } else {
+    // 2. إذا لم توجد، استخدم أيقونة مدمجة من Qt (مضمونة الظهور)
         appIcon = QApplication::style()->standardIcon(QStyle::SP_ComputerIcon);
     }
 
+// 3. تأكد من أن الأيقونة ليست فارغة (احتياطي إضافي)
     if (appIcon.isNull()) {
+    // أيقونة افتراضية جداً (قطعة مستطيلة)
         QPixmap pixmap(16, 16);
         pixmap.fill(Qt::blue);
         appIcon = QIcon(pixmap);
@@ -115,7 +134,10 @@ MainWindow::MainWindow(QWidget *parent)
     setWindowIcon(appIcon);
     QApplication::setWindowIcon(appIcon);
 
+// إنشاء أيقونة علبة النظام مع نفس الأيقونة
     trayIcon = new QSystemTrayIcon(appIcon, this);
+
+// تأكد من أن علبة النظام تعمل حتى لو كانت الأيقونة فارغة
     trayIcon->setToolTip(tr("RSSReader - Click to open"));
     connect(trayIcon, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
         if (reason == QSystemTrayIcon::Trigger) {
@@ -217,6 +239,8 @@ MainWindow::MainWindow(QWidget *parent)
                          .arg(QDateTime::currentDateTime().toString("HH:mm:ss")));
 }
 
+
+
 MainWindow::~MainWindow()
 {
     if (refreshTimer) {
@@ -269,7 +293,7 @@ void MainWindow::initUI()
     mainLayout->setContentsMargins(0, 0, 0, 0);
     mainLayout->setSpacing(0);
 
-    // ===== شريط العنوان =====
+    // ===== شريط العنوان =====    // ===== Title bar =====
     titleBar = new QWidget(this);
     titleBar->setFixedHeight(70);
     titleBar->setStyleSheet(R"(
@@ -287,6 +311,7 @@ void MainWindow::initUI()
     titleLabel->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     titleLayout->addWidget(titleLabel);
 
+    // مسافة مرنة تدفع العنوانين للأطراف
     titleLayout->addStretch();
 
     QLabel *subtitleLabel = new QLabel(tr("Latest news from multiple sources - Smart daily magazine"), titleBar);
@@ -333,6 +358,8 @@ void MainWindow::initUI()
     ticker = new NewsTicker(tickerContainer);
     tickerLayout->addWidget(ticker);
     mainLayout->addWidget(tickerContainer);
+    
+    connect(ticker, &NewsTicker::newsChanged, this, &MainWindow::onTickerNewsChanged);
 
     // ===== منطقة الأخبار =====
     stackedNews = new QStackedWidget(this);
@@ -366,6 +393,7 @@ void MainWindow::initUI()
     bottomBar->setContentsMargins(8, 6, 8, 6);
     bottomBar->setSpacing(6);
 
+    // 1. قائمة المصادر
     sourceCombo = new QComboBox(this);
     sourceCombo->setMinimumHeight(30);
     sourceCombo->setStyleSheet(R"(
@@ -378,6 +406,7 @@ void MainWindow::initUI()
             this, &MainWindow::onSourceChanged);
     bottomBar->addWidget(sourceCombo);
 
+    // 2. السابق / التالي
     prevBtn = createButton(tr(""), "#3498db", "#2980b9", "◀");
     connect(prevBtn, &QPushButton::clicked, this, &MainWindow::showPrevFeed);
     bottomBar->addWidget(prevBtn);
@@ -385,10 +414,12 @@ void MainWindow::initUI()
     connect(nextBtn, &QPushButton::clicked, this, &MainWindow::showNextFeed);
     bottomBar->addWidget(nextBtn);
 
+    // 3. تحديث
     refreshBtn = createButton(tr("Refresh"), "#2ecc71", "#27ae60", "🔄");
     connect(refreshBtn, &QPushButton::clicked, this, &MainWindow::loadFeeds);
     bottomBar->addWidget(refreshBtn);
 
+    // 4. إضافة / حذف
     addSourceBtn = createButton(tr("Add"), "#27ae60", "#2ecc71", "➕");
     connect(addSourceBtn, &QPushButton::clicked, this, &MainWindow::showAddSourceDialog);
     bottomBar->addWidget(addSourceBtn);
@@ -396,11 +427,17 @@ void MainWindow::initUI()
     connect(delSourceBtn, &QPushButton::clicked, this, &MainWindow::deleteCurrentSource);
     bottomBar->addWidget(delSourceBtn);
 
+    // 5. المجلة
     magazineBtn = createButton(tr("Magazine"), "#e67e22", "#f39c12", "📖");
     connect(magazineBtn, &QPushButton::clicked, this, &MainWindow::switchToMagazineMode);
     bottomBar->addWidget(magazineBtn);
-
-    // ===== زر المزيد =====
+     // 🔥 زر الصوت
+    voiceBtn = createButton(tr("Voice"), "#95a5a6", "#7f8c8d", "🔇");
+    connect(voiceBtn, &QPushButton::clicked, this, &MainWindow::toggleVoiceReading);
+    bottomBar->addWidget(voiceBtn);
+   
+   
+    // 6. زر المزيد
     moreBtn = new QPushButton("⋯");
     moreBtn->setFixedSize(36, 36);
     moreBtn->setStyleSheet(R"(
@@ -415,7 +452,7 @@ void MainWindow::initUI()
 
     QAction *aboutAction = moreMenu->addAction(tr("About"));
     connect(aboutAction, &QAction::triggered, this, &MainWindow::showAboutDialog);
-
+    
     QAction *saveAction = moreMenu->addAction(tr("Save"));
     connect(saveAction, &QAction::triggered, this, &MainWindow::saveCurrentNews);
 
@@ -425,25 +462,27 @@ void MainWindow::initUI()
     QAction *yesterdayAction = moreMenu->addAction(tr("Yesterday"));
     connect(yesterdayAction, &QAction::triggered, this, &MainWindow::showYesterdayNews);
 
-    // 🔥 إضافة زر البحث
     QAction *searchAction = moreMenu->addAction(tr("🔍 Search"));
     connect(searchAction, &QAction::triggered, this, &MainWindow::showSearchDialog);
 
     QAction *scheduleAction = moreMenu->addAction(tr("⏰ Schedule"));
     connect(scheduleAction, &QAction::triggered, this, &MainWindow::showSettingsDialog);
 
+  
+    // (اختياري) زر مسح التراكم – مفيد إذا أردت تفريغ القائمة يدوياً
     QAction *clearAction = moreMenu->addAction(tr("Clear Accumulation"));
     connect(clearAction, &QAction::triggered, this, [this]() {
         sourceNewsMap.clear();
         allDisplayedNews.clear();
-        seenLinksPerSource.clear();          // 🔥 مسح تتبع التكرار
         clearNewsLayout();
         statusLabel->setText(tr("🗑 Accumulation cleared"));
+  
     });
 
     moreBtn->setMenu(moreMenu);
     bottomBar->addWidget(moreBtn);
 
+    // statusLabel
     statusLabel = new QLabel(tr("Ready"));
     statusIndicator = new QLabel();
     statusIndicator->setFixedSize(16, 16);
@@ -453,6 +492,7 @@ void MainWindow::initUI()
     bottomBar->addWidget(statusLabel);
     bottomBar->addStretch();
 
+    // زر العودة للقائمة
     QPushButton *backToListBtn = createButton(tr("List"), "#95a5a6", "#7f8c8d", "↩");
     connect(backToListBtn, &QPushButton::clicked, [this]() { showNormalMode(); });
     bottomBar->addWidget(backToListBtn);
@@ -460,6 +500,7 @@ void MainWindow::initUI()
     mainLayout->addLayout(bottomBar);
     setCentralWidget(central);
 
+    // قائمة السياق
     setContextMenuPolicy(Qt::CustomContextMenu);
     connect(this, &QMainWindow::customContextMenuRequested, this, [this](const QPoint &pos) {
         QMenu menu(this);
@@ -469,14 +510,14 @@ void MainWindow::initUI()
         connect(archiveAction, &QAction::triggered, this, &MainWindow::showArchiveDialog);
         QAction *magazineAction = menu.addAction(tr("📖 View Magazine"));
         connect(magazineAction, &QAction::triggered, this, &MainWindow::switchToMagazineMode);
-        QAction *searchAction = menu.addAction(tr("🔍 Search"));    // 🔥
+        QAction *searchAction = menu.addAction(tr("🔍 Search"));
         connect(searchAction, &QAction::triggered, this, &MainWindow::showSearchDialog);
         menu.exec(mapToGlobal(pos));
     });
     qDebug() << "✅ تم تهيئة الواجهة بنجاح";
 }
 
-// ------ جلب وعرض الأخبار ------
+// ------ جلب وعرض الأخبار (النسخة المعدلة بالتراكم الدوري الذكي) ------
 void MainWindow::loadFeeds()
 {
     if (sources.isEmpty()) {
@@ -484,15 +525,18 @@ void MainWindow::loadFeeds()
         setStatusIndicator("#e74c3c");
         return;
     }
+    
     if (sourceCycleTimer) sourceCycleTimer->start(30000);
 
     QString sourceUrl = sources[currentSourceIndex].second;
     QString sourceName = sources[currentSourceIndex].first;
-    setStatusIndicator("#f1c40f");
+    setStatusIndicator("#f1c40f"); // أصفر
     statusLabel->setText(tr("🔄 Loading news..."));
     qDebug() << "🔄 بدء جلب المصدر:" << sourceName;
     fetcher->fetchFeed(sourceUrl, sourceName);
+    
 }
+
 
 void MainWindow::setStatusIndicator(const QString &color)
 {
@@ -500,61 +544,34 @@ void MainWindow::setStatusIndicator(const QString &color)
     statusIndicator->setStyleSheet(QString("background-color: %1; border-radius: 8px;").arg(color));
 }
 
-// ========== 🔥 دالة التحميل التدريجي (جديدة) ==========
-void MainWindow::addArticleImmediately(const NewsItem &item)
-{
-    const QString source = item.source;
-    const QString link = item.link;
-
-    // ✅ منع التكرار داخل المصدر الواحد
-    if (seenLinksPerSource[source].contains(link)) {
-        qDebug() << "⏩ تجاهل خبر مكرر من" << source << ":" << item.title.left(40);
-        return;
-    }
-    seenLinksPerSource[source].insert(link);
-
-    // ✅ إضافة الخبر إلى القائمة المعروضة
-    allDisplayedNews.append(item);
-
-    // ✅ عرض الخبر في الواجهة فوراً
-    addNewsItem(item);
-
-    // ✅ تحديث عداد الأخبار
-    statusLabel->setText(tr("📰 عرض %1 خبراً (تدريجياً)...").arg(allDisplayedNews.size()));
-
-    // ✅ تحديث شريط الأخبار
-    ticker->addNews(item.title, item.source, item.pubDate);
-
-    // ✅ تحديث الواجهة قسراً
-    forceUpdateUI();
-}
-
-// ========== دالة استقبال الأخبار (بعد انتهاء المصدر) ==========
+// ========== التعديل الجوهري: onFeedFetched بالتراكم الدوري ==========
 void MainWindow::onFeedFetched(const QString &sourceName, const QList<NewsItem> &articles)
 {
-    qDebug() << "📩 استلام نهائي" << articles.size() << "خبراً من" << sourceName;
+    qDebug() << "📩 استلام" << articles.size() << "خبراً من" << sourceName;
+    if (articles.isEmpty()) return;
 
-    // 1. استبدال أخبار هذا المصدر في الخريطة (للمجلة)
-    if (!articles.isEmpty()) {
-        sourceNewsMap[sourceName] = articles;
-    }
+    // 1. استبدال أخبار هذا المصدر (وليس إضافتها فوق القديمة)
+    sourceNewsMap[sourceName] = articles;  // يحل محل القديم تلقائياً
 
-    // 2. حفظ الأخبار في قاعدة البيانات
-    if (autoSaveEnabled && !articles.isEmpty() && todaySavedCount < dailySaveLimit) {
-        int remaining = dailySaveLimit - todaySavedCount;
-        int savedNow = 0;
-        for (int i = 0; i < articles.size() && savedNow < remaining; ++i) {
-            if (dbManager->saveArticle(articles[i])) {
-                savedNow++;
-            }
+    // 2. إعادة بناء القائمة المعروضة من كل المصادر
+    allDisplayedNews.clear();
+    // نرتب المصادر حسب ترتيب ظهورها في القائمة المنسدلة (sourceCombo)
+    for (int i = 0; i < sourceCombo->count(); ++i) {
+        QString srcName = sourceCombo->itemText(i);
+        if (sourceNewsMap.contains(srcName)) {
+            allDisplayedNews.append(sourceNewsMap[srcName]);
         }
-        todaySavedCount += savedNow;
-        QSettings settings("MyCompany", "RSSReader");
-        settings.setValue("todaySavedCount", todaySavedCount);
-        settings.setValue("lastSaveDate", QDate::currentDate().toString(Qt::ISODate));
     }
 
-    // 3. تحديث شريط الأخبار بكل العناوين
+    // 3. عرض القائمة الجديدة (مسح وإعادة بناء)
+    clearNewsLayout();
+    // حد أقصى 200 خبر للحفاظ على الأداء (يمكن تعديله)
+    int count = qMin(allDisplayedNews.size(), 200);
+    for (int i = 0; i < count; ++i) {
+        addNewsItem(allDisplayedNews[i]);
+    }
+
+    // 4. تحديث شريط الأخبار بكل العناوين من كل المصادر
     QStringList allTitles, allSources, allDates;
     for (const NewsItem &item : allDisplayedNews) {
         allTitles << item.title;
@@ -563,20 +580,30 @@ void MainWindow::onFeedFetched(const QString &sourceName, const QList<NewsItem> 
     }
     ticker->updateTicker(allTitles, allSources, allDates);
 
-    // 4. تحديث الحالة
-    setStatusIndicator("#2ecc71");
-    if (articles.isEmpty()) {
-        statusLabel->setText(tr("✅ لا أخبار جديدة من %1").arg(sourceName));
-    } else {
-        statusLabel->setText(tr("📰 إجمالي %1 خبراً (آخر مصدر: %2)")
-                             .arg(allDisplayedNews.size()).arg(sourceName));
-    }
+    forceUpdateUI();
+    setStatusIndicator("#2ecc71"); // أخضر
+    statusLabel->setText(tr("📰 Total %1 articles from %2 sources")
+                         .arg(allDisplayedNews.size())
+                         .arg(sourceNewsMap.size()));
 
-    // 5. تحديث المجلة
-    groupedArticles = groupSimilarNews(allDisplayedNews);
-    if (stackedNews->currentIndex() == 1) {
-        magazinePage->buildMagazine(groupedArticles);
-        updateMagazineHeader(groupedArticles.size());
+    // 5. الحفظ التلقائي (إذا كان مفعلاً)
+    if (autoSaveEnabled && todaySavedCount < dailySaveLimit) {
+        int remaining = dailySaveLimit - todaySavedCount;
+        int savedNow = 0;
+        for (int i = 0; i < articles.size() && savedNow < remaining; ++i) {
+            const NewsItem &item = articles[i];
+            if (dbManager->saveArticle(item)) {
+                savedNow++;
+            }
+        }
+        todaySavedCount += savedNow;
+        QSettings settings("MyCompany", "RSSReader");
+        settings.setValue("todaySavedCount", todaySavedCount);
+        settings.setValue("lastSaveDate", QDate::currentDate().toString(Qt::ISODate));
+        if (savedNow > 0) {
+            statusLabel->setText(tr("💾 Auto-save: %1 new articles (daily total: %2/%3)")
+                                 .arg(savedNow).arg(todaySavedCount).arg(dailySaveLimit));
+        }
     }
 }
 
@@ -584,10 +611,23 @@ void MainWindow::onFetchError(const QString &sourceName, const QString &error)
 {
     qDebug() << "❌ خطأ في" << sourceName << ":" << error;
     setStatusIndicator("#e74c3c");
-    statusLabel->setText(tr("❌ %1: %2").arg(sourceName, error));
+    statusLabel->setText(tr("❌ Error: %1").arg(error));
 }
 
-// ------ باقي الدوال ------
+void MainWindow::onAllFeedsFetched(const QList<NewsItem> &allArticles)
+{
+    qDebug() << "📦 اكتمال جلب جميع المصادر - إجمالي الأخبار:" << allArticles.size();
+    // هذا الإشارة تُستخدم لوضع المجلة، لكننا الآن نعتمد على onFeedFetched للتراكم.
+    // نحدّث groupedArticles للاستخدام في وضع المجلة.
+    groupedArticles = groupSimilarNews(allArticles);
+    if (stackedNews->currentIndex() == 1) {
+        magazinePage->buildMagazine(groupedArticles);
+    }
+    statusLabel->setText(tr("✅ Fetched %1 articles, grouped into %2 unique stories")
+                         .arg(allArticles.size()).arg(groupedArticles.size()));
+}
+
+// ------ باقي الدوال (لم تتغير) ------
 void MainWindow::clearNewsLayout()
 {
     while (newsLayout->count()) {
@@ -640,10 +680,12 @@ void MainWindow::addNewsItem(const NewsItem &item, bool isArchived)
     mainLayout->setContentsMargins(12, 12, 12, 12);
     mainLayout->setSpacing(15);
 
+    // الأيقونة
     QVBoxLayout *iconLayout = new QVBoxLayout();
     iconLayout->setAlignment(Qt::AlignTop);
     iconLayout->setContentsMargins(0, 0, 0, 0);
 
+    // ----- استخدام اللغة الصحيحة -----
     QString langCode = detectLanguage(item.title + " " + item.description);
 
     IconManager *iconMgr = IconManager::instance();
@@ -680,6 +722,7 @@ void MainWindow::addNewsItem(const NewsItem &item, bool isArchived)
 
     mainLayout->addLayout(iconLayout);
 
+    // المحتوى
     QVBoxLayout *contentLayout = new QVBoxLayout();
     contentLayout->setSpacing(6);
 
@@ -695,6 +738,7 @@ void MainWindow::addNewsItem(const NewsItem &item, bool isArchived)
     title->setTextInteractionFlags(Qt::TextSelectableByMouse);
     contentLayout->addWidget(title);
 
+ // ---- وصف الخبر (عرض كامل بدون أزرار أو سكرول) ----
     QLabel *descLabel = new QLabel(item.description);
     descLabel->setWordWrap(true);
     descLabel->setStyleSheet(R"(
@@ -708,6 +752,7 @@ void MainWindow::addNewsItem(const NewsItem &item, bool isArchived)
     descLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     contentLayout->addWidget(descLabel);
 
+    // المصدر (رابط قابل للنقر)
     QLabel *info = new QLabel();
     info->setTextFormat(Qt::RichText);
     QString sourceDisplay = isArchived ? item.source : item.source;
@@ -724,7 +769,8 @@ void MainWindow::addNewsItem(const NewsItem &item, bool isArchived)
 
     newsLayout->addWidget(frame);
 }
-
+// (ملاحظة: دالة setupTicker أصبحت غير مستخدمة، لأننا نستخدم ticker->updateTicker مباشرة)
+// يمكن حذفها، لكن نتركها احتياطاً.
 void MainWindow::setupTicker(const QStringList &titles, const QStringList &sources, const QStringList &dates)
 {
     if (titles.isEmpty()) return;
@@ -781,10 +827,24 @@ void MainWindow::updateSourceCombo()
 
 void MainWindow::onSourceChanged(int index)
 {
-    if (index >= 0 && index < sources.size()) {
-        currentSourceIndex = index;
+    if (index < 0 || index >= sources.size()) return;
+    currentSourceIndex = index;
+
+    QString sourceName = sources[index].first;
+
+    // إذا لم يُجلب هذا المصدر بعد، اجلبه الآن
+    if (!sourceNewsMap.contains(sourceName)) {
+        setStatusIndicator("#f1c40f");
+        statusLabel->setText(tr("🔄 Loading %1 ...").arg(sourceName));
         loadFeeds();
+        return;
     }
+
+    // وإلا: اعرض الأخبار الموجودة دون جلب جديد
+    setStatusIndicator("#2ecc71");
+    statusLabel->setText(tr("📋 Source: %1 (%2 articles)")
+                         .arg(sourceName)
+                         .arg(sourceNewsMap[sourceName].size()));
 }
 
 void MainWindow::showAddSourceDialog()
@@ -828,8 +888,9 @@ void MainWindow::deleteCurrentSource()
         if (dbManager->deleteSource(url)) {
             sources = dbManager->getSources();
             updateSourceCombo();
+            // حذف المصدر من الخريطة أيضاً
             sourceNewsMap.remove(name);
-            seenLinksPerSource.remove(name);        // 🔥
+            // إعادة بناء القائمة المعروضة
             allDisplayedNews.clear();
             for (int i = 0; i < sourceCombo->count(); ++i) {
                 QString srcName = sourceCombo->itemText(i);
@@ -867,21 +928,6 @@ void MainWindow::showNextFeed()
     if (sources.isEmpty()) return;
     currentSourceIndex = (currentSourceIndex + 1) % sources.size();
     sourceCombo->setCurrentIndex(currentSourceIndex);
-}
-
-// ===== البحث =====
-void MainWindow::showSearchDialog()
-{
-    SearchDialog dlg(dbManager, this);
-    if (dlg.exec() == QDialog::Accepted) {
-        QList<NewsItem> results = dlg.getResults();
-        if (!results.isEmpty()) {
-            magazinePage->buildMagazine(results);
-            updateMagazineHeader(results.size());
-            showMagazineMode();
-            statusLabel->setText(tr("🔍 نتائج البحث: %1 خبر").arg(results.size()));
-        }
-    }
 }
 
 // ===== الأرشيف =====
@@ -1094,6 +1140,17 @@ void MainWindow::showSettingsDialog()
         QSettings settings("MyCompany", "RSSReader");
         settings.setValue("dailySaveLimit", dailySaveLimit);
         applySettings();
+
+        // أعِد إنشاء القارئ (قد يتغير المحرّك أو النموذج)
+        voiceEnabled = QSettings("MyCompany", "RSSReader")
+                           .value("voiceEnabled", false).toBool();
+        createVoiceReaderFromSettings();
+
+        // ✨ طبّق إعداد التشكيل الجديد
+        if (auto *piper = qobject_cast<PiperVoiceReader*>(voiceReader)) {
+            QSettings vs("MyCompany", "RSSReader");
+            piper->setTashkeelEnabled(vs.value("voice/tashkeel", true).toBool());
+        }
     }
 }
 
@@ -1181,7 +1238,7 @@ void MainWindow::showNormalMode()
     if (sourceCycleTimer) sourceCycleTimer->start(30000);
     stackedNews->setCurrentIndex(0);
     statusLabel->setText(tr("📋 Normal list view"));
-    setStatusIndicator("#2ecc71");
+    setStatusIndicator("#2ecc71"); // أخضر (القائمة العادية)
 }
 
 void MainWindow::showMagazineMode()
@@ -1192,7 +1249,21 @@ void MainWindow::showMagazineMode()
     if (sourceCycleTimer) sourceCycleTimer->stop();
     stackedNews->setCurrentIndex(1);
     statusLabel->setText(tr("📖 View Magazine"));
-    setStatusIndicator("#95a5a6");
+    setStatusIndicator("#95a5a6"); // رمادي (وضع المجلة)
+}
+
+void MainWindow::showSearchDialog()
+{
+    SearchDialog dlg(dbManager, this);
+    if (dlg.exec() == QDialog::Accepted) {
+        QList<NewsItem> results = dlg.getResults();
+        if (!results.isEmpty()) {
+            magazinePage->buildMagazine(results);
+            updateMagazineHeader(results.size());
+            showMagazineMode();
+            statusLabel->setText(tr("🔍 نتائج البحث: %1 خبر").arg(results.size()));
+        }
+    }
 }
 
 void MainWindow::showAboutDialog()
@@ -1206,22 +1277,26 @@ void MainWindow::showAboutDialog()
     layout->setSpacing(12);
     layout->setContentsMargins(30, 25, 30, 25);
 
+    // ===== أيقونة البرنامج =====
     QLabel *iconLabel = new QLabel();
     QPixmap iconPixmap = QIcon(":/icons/tray_icon.svg").pixmap(64, 64);
     iconLabel->setPixmap(iconPixmap);
     iconLabel->setAlignment(Qt::AlignCenter);
     layout->addWidget(iconLabel);
 
+    // ===== عنوان البرنامج =====
     QLabel *titleLabel = new QLabel(tr("RSSReader"));
     titleLabel->setStyleSheet("font-size: 24px; font-weight: bold; color: #2c3e50;");
     titleLabel->setAlignment(Qt::AlignCenter);
     layout->addWidget(titleLabel);
 
-    QLabel *versionLabel = new QLabel(tr("Version 1.2.0"));
+    // ===== الإصدار =====
+    QLabel *versionLabel = new QLabel(tr("Version 2.0.0"));
     versionLabel->setStyleSheet("font-size: 14px; color: #7f8c8d;");
     versionLabel->setAlignment(Qt::AlignCenter);
     layout->addWidget(versionLabel);
 
+    // ===== وصف البرنامج =====
     QLabel *descLabel = new QLabel(tr(
         "An advanced, open-source RSS reader\n"
         "Supports multiple sources, smart daily magazine,\n"
@@ -1232,11 +1307,13 @@ void MainWindow::showAboutDialog()
     descLabel->setWordWrap(true);
     layout->addWidget(descLabel);
 
+    // ===== خط فاصل =====
     QFrame *line = new QFrame();
     line->setFrameShape(QFrame::HLine);
     line->setStyleSheet("background-color: #ecf0f1; max-height: 1px;");
     layout->addWidget(line);
 
+    // ===== معلومات المطور =====
     QLabel *authorLabel = new QLabel(tr("Developer: Samer Merhj"));
     authorLabel->setStyleSheet("font-size: 12px; color: #2c3e50;");
     authorLabel->setAlignment(Qt::AlignCenter);
@@ -1247,6 +1324,7 @@ void MainWindow::showAboutDialog()
     emailLabel->setAlignment(Qt::AlignCenter);
     layout->addWidget(emailLabel);
 
+    // ===== رابط المستودع =====
     QLabel *repoLabel = new QLabel();
     repoLabel->setTextFormat(Qt::RichText);
     repoLabel->setText(tr("<a href=\"https://github.com/samermerhj/RSSReader\" style=\"color: #3498db; text-decoration: none;\">📂 GitHub Repository</a>"));
@@ -1255,11 +1333,13 @@ void MainWindow::showAboutDialog()
     repoLabel->setStyleSheet("font-size: 12px;");
     layout->addWidget(repoLabel);
 
+    // ===== خط فاصل =====
     QFrame *line2 = new QFrame();
     line2->setFrameShape(QFrame::HLine);
     line2->setStyleSheet("background-color: #ecf0f1; max-height: 1px;");
     layout->addWidget(line2);
 
+    // ===== الترخيص =====
     QLabel *licenseLabel = new QLabel(tr(
         "This software is free and open-source\n"
         "under the GNU General Public License v3.0"
@@ -1269,16 +1349,19 @@ void MainWindow::showAboutDialog()
     licenseLabel->setWordWrap(true);
     layout->addWidget(licenseLabel);
 
+    // ===== خط فاصل =====
     QFrame *line3 = new QFrame();
     line3->setFrameShape(QFrame::HLine);
     line3->setStyleSheet("background-color: #ecf0f1; max-height: 1px;");
     layout->addWidget(line3);
 
+    // ===== قسم التبرع =====
     QLabel *donateTitle = new QLabel(tr("💝 Support the project"));
     donateTitle->setStyleSheet("font-size: 16px; font-weight: bold; color: #2c3e50;");
     donateTitle->setAlignment(Qt::AlignCenter);
     layout->addWidget(donateTitle);
 
+    // زر التبرع عبر Coindrop
     QPushButton *donateBtn = new QPushButton(tr("☕ Donate via Coindrop"));
     donateBtn->setStyleSheet(R"(
         QPushButton {
@@ -1298,6 +1381,7 @@ void MainWindow::showAboutDialog()
     });
     layout->addWidget(donateBtn);
 
+    // عنوان Bitcoin
     QLabel *btcLabel = new QLabel(tr("Bitcoin Wallet Address:"));
     btcLabel->setStyleSheet("font-size: 12px; color: #7f8c8d;");
     btcLabel->setAlignment(Qt::AlignCenter);
@@ -1317,6 +1401,7 @@ void MainWindow::showAboutDialog()
     btcAddressLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     layout->addWidget(btcAddressLabel);
 
+    // زر نسخ عنوان Bitcoin
     QPushButton *copyBtcBtn = new QPushButton(tr("📋 Copy address"));
     copyBtcBtn->setStyleSheet(R"(
         QPushButton {
@@ -1339,6 +1424,7 @@ void MainWindow::showAboutDialog()
     });
     layout->addWidget(copyBtcBtn, 0, Qt::AlignCenter);
 
+    // ===== زر الإغلاق =====
     QPushButton *closeBtn = new QPushButton(tr("Close"));
     closeBtn->setStyleSheet(R"(
         QPushButton {
@@ -1356,4 +1442,128 @@ void MainWindow::showAboutDialog()
     layout->addWidget(closeBtn, 0, Qt::AlignCenter);
 
     aboutDialog.exec();
+}
+// ============================================================
+// إنشاء القارئ الصوتي بناءً على الإعدادات
+// ============================================================
+void MainWindow::createVoiceReaderFromSettings()
+{
+    QSettings s("MyCompany", "RSSReader");
+    QString engine = s.value("voice_engine", "espeak").toString();
+
+    // نظّف القارئ القديم
+    if (voiceReader) {
+        disconnect(voiceReader, nullptr, this, nullptr);
+        voiceReader->stop();
+        voiceReader->deleteLater();
+        voiceReader = nullptr;
+    }
+
+    // أنشئ الجديد
+    if (engine == "piper") {
+        auto *piper = new PiperVoiceReader(this);
+        if (piper->isAvailable()) {
+            voiceReader = piper;
+            QString model = s.value("voice/piper_model").toString();
+            if (!model.isEmpty())
+                voiceReader->setVoiceType(model);
+            qDebug() << "🔊 Voice engine: Piper";
+        } else {
+            qWarning() << "⚠️ Piper unavailable — falling back to eSpeak";
+            piper->deleteLater();
+            voiceReader = new EspeakVoiceReader(this);
+            voiceReader->setVoiceType(
+                s.value("voice/espeak_code", "ar+m3").toString());
+            qDebug() << "🔊 Voice engine: eSpeak (fallback)";
+        }
+    } else {
+        voiceReader = new EspeakVoiceReader(this);
+        voiceReader->setVoiceType(
+            s.value("voice/espeak_code", "ar+m3").toString());
+        qDebug() << "🔊 Voice engine: eSpeak";
+    }
+
+    // إعدادات مشتركة
+    voiceReader->setSpeed (s.value("voiceSpeed",  150).toInt());
+    voiceReader->setPitch (s.value("voicePitch",   50).toInt());
+    voiceReader->setVolume(s.value("voiceVolume", 100).toInt());
+
+    connect(voiceReader, &VoiceReader::finished,
+            this, &MainWindow::onVoiceReadingFinished);
+
+    // حدّث زر الصوت
+    if (voiceBtn) {
+        if (voiceEnabled) {
+            voiceBtn->setText("🔊");
+            voiceBtn->setStyleSheet(
+                "QPushButton { background-color: #27ae60; color: white; "
+                "padding: 5px 10px; font-weight: bold; border-radius: 4px; "
+                "border: none; font-size: 12px; min-width: 60px; }");
+        } else {
+            voiceBtn->setText("🔇");
+            voiceBtn->setStyleSheet(
+                "QPushButton { background-color: #95a5a6; color: white; "
+                "padding: 5px 10px; font-weight: bold; border-radius: 4px; "
+                "border: none; font-size: 12px; min-width: 60px; }");
+        }
+    }
+}
+// ============================================================
+// 🔥 دوال القراءة الصوتية
+// ============================================================
+
+void MainWindow::toggleVoiceReading()
+{
+    voiceEnabled = !voiceEnabled;
+
+    if (voiceEnabled) {
+        // 🔥 إيقاف التشغيل التلقائي في الشريط
+        ticker->setAutoPlayEnabled(false);
+
+        // تحديث الزر
+        voiceBtn->setText("🔊");
+        voiceBtn->setStyleSheet(
+            "QPushButton { background-color: #27ae60; color: white; padding: 5px 10px; "
+            "font-weight: bold; border-radius: 4px; border: none; font-size: 12px; min-width: 60px; }"
+        );
+        statusLabel->setText(tr("🔊 القراءة الصوتية مفعلة"));
+
+        // اقرأ الخبر الحالي فوراً
+        QString currentTitle = ticker->getCurrentTitle();
+        if (!currentTitle.isEmpty()) {
+            voiceReader->speak(currentTitle);
+        }
+    } else {
+        // إيقاف القراءة
+        voiceReader->stop();
+
+        // 🔥 إعادة تشغيل التشغيل التلقائي في الشريط
+        ticker->setAutoPlayEnabled(true);
+
+        voiceBtn->setText("🔇");
+        voiceBtn->setStyleSheet(
+            "QPushButton { background-color: #95a5a6; color: white; padding: 5px 10px; "
+            "font-weight: bold; border-radius: 4px; border: none; font-size: 12px; min-width: 60px; }"
+        );
+        statusLabel->setText(tr("🔇 القراءة الصوتية معطلة"));
+    }
+}
+
+void MainWindow::onTickerNewsChanged(const QString &title)
+{
+    // إذا كان الصوت مفعلاً والقارئ غير مشغول، اقرأ العنوان الجديد
+    if (voiceEnabled && voiceReader && !voiceReader->isSpeaking()) {
+        voiceReader->speak(title);
+    }
+}
+
+void MainWindow::onVoiceReadingFinished()
+{
+    if (!voiceEnabled || !ticker) return;
+
+    // 🔥 تأخير صغير للسماح بإنهاء الصوت المخزن في buffer
+    QTimer::singleShot(300, this, [this]() {
+        if (!voiceEnabled || !ticker) return;
+        ticker->nextNews();
+    });
 }

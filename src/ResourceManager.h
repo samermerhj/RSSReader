@@ -23,12 +23,21 @@
 class ResourceManager
 {
 public:
+    // ---------- المسارات الأساسية ----------
     static QString getBasePath();               // ~/rsss/
     static QString getResourcesPath();          // ~/rsss/resources/
-    static QString getWritableResourcesPath();  // ~/rsss/resources/ (نفسه)
+    static QString getWritableResourcesPath();  // ~/rsss/resources/
     static QString getTranslationsPath();       // ~/rsss/translations/
     static QString getCachePath();              // ~/rsss/cache/
-    static QString getDataPath();               // ~/rsss/ (لقاعدة البيانات)
+    static QString getDataPath();               // ~/rsss/
+
+    // ---------- مسارات الصوت ----------
+    static QString getVoicesPath();             // ~/rsss/voices/
+    static QString getPiperExecutable();        // مسار piper (مع fallback)
+    static QString getDefaultVoiceModel();      // أول *.onnx (يبحث في appdir + ~/rsss)
+
+    // ---------- تهيئة المجلدات عند الإقلاع ----------
+    static void ensureUserDirs();
 };
 
 #endif // RESOURCEMANAGER_H

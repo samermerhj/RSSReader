@@ -1,51 +1,68 @@
 #!/bin/sh
-   set -e
-   
-   # ---------- تحديث الأيقونات وقاعدة البيانات ----------
-   if command -v update-icon-caches >/dev/null 2>&1; then
-       update-icon-caches /usr/share/icons/hicolor || true
-   fi
-   if command -v update-desktop-database >/dev/null 2>&1; then
-       update-desktop-database /usr/share/applications || true
-   fi
-   
-   # ---------- إنشاء مجلد rsss في مجلد المستخدم ونسخ الموارد ----------
-   # 1. تحديد المستخدم الحقيقي الذي قام بالتثبيت (عادةً عبر sudo)
-   if [ -n "$SUDO_USER" ]; then
-       REAL_USER="$SUDO_USER"
-   elif [ -n "$USER" ] && [ "$USER" != "root" ]; then
-       REAL_USER="$USER"
-   else
-       REAL_USER=$(who | awk '{print $1}' | head -n1)
-   fi
-   
-   # إذا لم نستطع تحديد مستخدم عادي، نتوقف بدون أخطاء
-   if [ -z "$REAL_USER" ] || [ "$REAL_USER" = "root" ]; then
-       echo "⚠️ لا يمكن تحديد مستخدم عادي، تخطي إنشاء مجلد rsss."
-       exit 0
-   fi
-   
-   # 2. تحديد مجلد المنزل للمستخدم
-   USER_HOME=$(getent passwd "$REAL_USER" | cut -d: -f6)
-   if [ -z "$USER_HOME" ]; then
-       echo "⚠️ مجلد منزل المستخدم غير موجود."
-       exit 0
-   fi
-   
-   # 3. إنشاء المجلدات المطلوبة
-   RSSS_DIR="$USER_HOME/rsss"
-   mkdir -p "$RSSS_DIR/resources/images/news_icons"
-   mkdir -p "$RSSS_DIR/resources/images/backgrounds"
-   mkdir -p "$RSSS_DIR/translations"
-   mkdir -p "$RSSS_DIR/cache/images"
-   
-   # 4. نسخ الموارد والترجمات من مكان التثبيت إلى مجلد المستخدم
-   cp -R /usr/share/RSSReader/resources/* "$RSSS_DIR/resources/"
-   cp -R /usr/share/RSSReader/translations/* "$RSSS_DIR/translations/"
-   
-   # 5. ضبط الملكية لتكون للمستخدم وليس root
-   chown -R "$REAL_USER":"$REAL_USER" "$RSSS_DIR"
-   
-   echo "✅ تم إنشاء مجلد rsss ونسخ الموارد إلى $RSSS_DIR"
-   
-   exit 0
+set -u
+
+# ---------- 1. تحديث الكاشات ----------
+if command -v update-icon-caches >/dev/null 2>&1; then
+    update-icon-caches /usr/share/icons/hicolor || true
+fi
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database /usr/share/applications || true
+fi
+
+# ---------- 2. تحديد المستخدم ----------
+REAL_USER=""
+if [ -n "${SUDO_USER:-}" ]; then
+    REAL_USER="$SUDO_USER"
+elif [ -n "${PKEXEC_UID:-}" ]; then
+    REAL_USER=$(getent passwd "$PKEXEC_UID" 2>/dev/null | cut -d: -f1)
+elif [ -n "${USER:-}" ] && [ "$USER" != "root" ]; then
+    REAL_USER="$USER"
+else
+    REAL_USER=$(who 2>/dev/null | awk '{print $1}' | head -n1)
+fi
+
+if [ -z "$REAL_USER" ] || [ "$REAL_USER" = "root" ]; then
+    echo "⚠️  لم يتم تحديد مستخدم عادي — سيتم التهيئة عند أول تشغيل للتطبيق."
+    #DEBHELPER#
+    exit 0
+fi
+
+USER_HOME=$(getent passwd "$REAL_USER" 2>/dev/null | cut -d: -f6)
+if [ -z "$USER_HOME" ] || [ ! -d "$USER_HOME" ]; then
+    echo "⚠️  مجلد المنزل غير موجود لـ $REAL_USER."
+    #DEBHELPER#
+    exit 0
+fi
+
+# ---------- 3. إنشاء البنية ----------
+RSSS_DIR="$USER_HOME/rsss"
+mkdir -p "$RSSS_DIR/resources/images/news_icons"  2>/dev/null || true
+mkdir -p "$RSSS_DIR/resources/images/backgrounds" 2>/dev/null || true
+mkdir -p "$RSSS_DIR/translations"                 2>/dev/null || true
+mkdir -p "$RSSS_DIR/cache/images"                 2>/dev/null || true
+mkdir -p "$RSSS_DIR/voices"                       2>/dev/null || true
+
+# ---------- 4. النسخ ----------
+if [ -d /usr/share/RSSReader/resources ]; then
+    cp -R /usr/share/RSSReader/resources/. "$RSSS_DIR/resources/" 2>/dev/null || true
+fi
+if [ -d /usr/share/RSSReader/translations ]; then
+    cp -R /usr/share/RSSReader/translations/. "$RSSS_DIR/translations/" 2>/dev/null || true
+fi
+if [ -d /usr/share/RSSReader/voices ]; then
+    cp -R /usr/share/RSSReader/voices/. "$RSSS_DIR/voices/" 2>/dev/null || true
+fi
+
+# ---------- 5. صلاحيات piper ----------
+if [ -f "$RSSS_DIR/voices/piper/piper" ]; then
+    chmod +x "$RSSS_DIR/voices/piper/piper" 2>/dev/null || true
+fi
+
+# ---------- 6. الملكية ----------
+primary_group=$(id -gn "$REAL_USER" 2>/dev/null || echo "$REAL_USER")
+chown -R "$REAL_USER":"$primary_group" "$RSSS_DIR" 2>/dev/null || true
+
+echo "✅ تم تجهيز $RSSS_DIR للمستخدم $REAL_USER"
+
+#DEBHELPER#
+exit 0

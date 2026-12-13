@@ -26,7 +26,7 @@ SearchDialog::SearchDialog(DatabaseManager *dbManager, QWidget *parent)
     , m_dbManager(dbManager)
 {
     setWindowTitle(tr("🔍 البحث في الأرشيف"));
-    setMinimumSize(600, 500);
+    setMinimumSize(650, 500);
 
     QVBoxLayout *layout = new QVBoxLayout(this);
 
@@ -38,7 +38,18 @@ SearchDialog::SearchDialog(DatabaseManager *dbManager, QWidget *parent)
     searchLayout->addWidget(m_searchEdit);
 
     QPushButton *searchBtn = new QPushButton(tr("🔍 بحث"), this);
-    searchBtn->setStyleSheet("QPushButton { padding: 8px 20px; font-weight: bold; }");
+    searchBtn->setStyleSheet(R"(
+        QPushButton {
+            padding: 8px 20px;
+            font-weight: bold;
+            background-color: #3498db;
+            color: white;
+            border-radius: 4px;
+            border: none;
+            font-size: 13px;
+        }
+        QPushButton:hover { background-color: #2980b9; }
+    )");
     connect(searchBtn, &QPushButton::clicked, this, &SearchDialog::onSearch);
     connect(m_searchEdit, &QLineEdit::returnPressed, this, &SearchDialog::onSearch);
     searchLayout->addWidget(searchBtn);
@@ -56,6 +67,7 @@ SearchDialog::SearchDialog(DatabaseManager *dbManager, QWidget *parent)
     QHBoxLayout *btnLayout = new QHBoxLayout();
     btnLayout->addStretch();
     QPushButton *closeBtn = new QPushButton(tr("إغلاق"), this);
+    closeBtn->setStyleSheet("QPushButton { padding: 6px 16px; font-size: 13px; }");
     connect(closeBtn, &QPushButton::clicked, this, &QDialog::reject);
     btnLayout->addWidget(closeBtn);
     layout->addLayout(btnLayout);

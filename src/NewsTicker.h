@@ -3,10 +3,13 @@
 
 #include <QWidget>
 #include <QLabel>
-#include <QTimer>
 #include <QPropertyAnimation>
 #include <QParallelAnimationGroup>
 #include <QStringList>
+#include <QTimer>
+#include <QMap>
+#include <QVBoxLayout>    // ✅ تمت الإضافة
+#include <QHBoxLayout>    // ✅ تمت الإضافة
 
 /**
  * Copyright (C) 2026 Samer Merhj <mjosak7@gmail.com>
@@ -30,24 +33,30 @@ class NewsTicker : public QWidget
 public:
     explicit NewsTicker(QWidget *parent = nullptr);
 
-    // تحديث كامل (يستبدل القائمة الحالية)
-    void updateTicker(const QStringList &titles,
-                      const QStringList &sources,
-                      const QStringList &pubDates);
-
-    // 🔥 إضافة خبر واحد (للتحميل التدريجي)
-    void addNews(const QString &title, const QString &source, const QString &pubDate);
-
-    // تحديد المصدر الحالي
+    // تحديث الشريط بقائمة الأخبار والمصادر
+    void updateTicker(const QStringList &titles, const QStringList &sources, 
+                      const QStringList &pubDates = QStringList());
+    
+    // تعيين المصدر الحالي لعرض أخباره
     void setCurrentSource(const QString &sourceName);
-
+    
+    // الحصول على المصدر الحالي
+    QString getCurrentSource() const { return currentSource; }
+     // 🔥 الحصول على عنوان الخبر الحالي (للقراءة الصوتية)
+    QString getCurrentTitle() const;
     // بدء/إيقاف التشغيل التلقائي
     void startAutoPlay();
     void stopAutoPlay();
+    
+    // الانتقال للخبر التالي/السابق يدوياً
+    
+    void setAutoPlayEnabled(bool enabled);
+    void nextNews();
+    void prevNews();
 
 signals:
-    void newsChanged(const QString &title);
-    void sourceChanged(const QString &source);
+    void sourceChanged(const QString &sourceName);  // عندما ينتقل لمصدر آخر
+    void newsChanged(const QString &title);         // عند تغيير الخبر
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
@@ -57,32 +66,37 @@ private slots:
     void onAnimationFinished();
 
 private:
-    void initUI();
-    void updateContent(const QString &title, const QString &source, const QString &pubDate);
-    void nextNews();
-    void prevNews();
-    void switchToNextSource();
-    bool isNewsRepeated(const QString &title) const;
-    QString extractMainSource(const QString &sourceList) const;
-    QString getUniqueSource(const QString &currentTitle) const;
-
-    QLabel *titleLabel;
-    QLabel *sourceLabel;
-    QWidget *contentWidget;
-
-    QStringList titles;
-    QStringList sources;
-    QStringList pubDates;
-
-    int currentIndex;
-    QString currentSource;
-    bool isAnimating;
-    int autoPlayInterval;
-
-    QTimer *autoPlayTimer;
+    // ------ عناصر الواجهة ------
+    QLabel *titleLabel;        // عنوان الخبر
+    QLabel *sourceLabel;       // المصدر + التاريخ
+    QWidget *contentWidget;    // حاوية النص (للحركة)
+    bool m_autoPlayEnabled;
+    void advanceToNext();
+   
+    // ------ الرسوم المتحركة ------
     QPropertyAnimation *fadeOutAnim;
     QPropertyAnimation *fadeInAnim;
     QParallelAnimationGroup *animationGroup;
+    bool isAnimating;
+    
+    // ------ البيانات ------
+    QStringList titles;
+    QStringList sources;
+    QStringList pubDates;
+    QString currentSource;
+    int currentIndex;
+    
+    // ------ التشغيل التلقائي ------
+    QTimer *autoPlayTimer;
+    int autoPlayInterval;  // بالمللي ثانية
+    
+    // ------ دوال مساعدة ------
+    void initUI();
+    void updateContent(const QString &title, const QString &source, const QString &pubDate);
+    void switchToNextSource();
+    bool isNewsRepeated(const QString &title) const;
+    QString getUniqueSource(const QString &currentTitle) const;
+    QString extractMainSource(const QString &sourceList) const;
 };
 
 #endif // NEWSTICKER_H

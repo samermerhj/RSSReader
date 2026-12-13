@@ -60,6 +60,8 @@ void checkSslSupport()
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
+    ResourceManager::ensureUserDirs();
+    
 
     // ---------- فحص دعم SSL ----------
     checkSslSupport();

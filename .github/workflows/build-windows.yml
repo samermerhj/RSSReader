@@ -1,7 +1,9 @@
 name: Build Windows Executable
 
 on:
-  workflow_dispatch:   # تشغيل يدوي فقط
+  workflow_dispatch:
+  push:
+    tags: ['v*']
 
 jobs:
   build-windows:
@@ -11,43 +13,84 @@ jobs:
     - name: Checkout source code
       uses: actions/checkout@v4
 
-    - name: Install Qt
+    - name: Install Qt (with Multimedia)
       uses: jurplel/install-qt-action@v4
       with:
         version: '5.15.2'
         host: 'windows'
         target: 'desktop'
         arch: 'win64_mingw81'
+        modules: 'qtmultimedia'
         cache: true
 
-    - name: Configure CMake
+    - name: Verify Piper URL is reachable
       run: |
-        mkdir build
-        cd build
-        cmake -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release ..
+        curl -fI https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip \
+          || (echo "❌ Piper Windows tarball not found at expected URL" && exit 1)
+      shell: bash
+
+    - name: Download Piper engine (Windows)
+      run: |
+        mkdir -p voices/piper
+        curl -L -o piper_win.zip \
+          https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip
+        7z x piper_win.zip -ovoices/piper -y
+        rm piper_win.zip
+        # سوِّ المستوى إذا كان الـ zip يحوي مجلداً داخلياً
+        if [ -d "voices/piper/piper" ]; then
+          mv voices/piper/piper/* voices/piper/
+          rmdir voices/piper/piper
+        fi
+        echo "=== Piper contents ==="
+        ls -la voices/piper/
+      shell: bash
+
+    - name: Download Arabic low voice model
+      run: |
+        mkdir -p rsss/voices
+        curl -L -o rsss/voices/ar_JO-kareem-low.onnx \
+          "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/ar/ar_JO/kareem/low/ar_JO-kareem-low.onnx?download=true"
+        curl -L -o rsss/voices/ar_JO-kareem-low.onnx.json \
+          "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/ar/ar_JO/kareem/low/ar_JO-kareem-low.onnx.json?download=true"
+        echo "=== Model files ==="
+        ls -lh rsss/voices/
+      shell: bash
+
+    - name: Configure CMake
+      run: cmake -S . -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release
       shell: bash
 
     - name: Build
-      run: |
-        cd build
-        mingw32-make -j$(nproc)
+      run: cmake --build build --parallel
       shell: bash
 
-    - name: Deploy Qt dependencies (windeployqt)
+    - name: Deploy Qt dependencies
       run: |
         cd build
-        windeployqt.exe rssreader.exe
+        windeployqt --release --no-translations --no-compiler-runtime rssreader.exe
       shell: bash
 
-    - name: Copy resources and translations
+    - name: Assemble deployed bundle
       run: |
-        cd build
-        cp -r ../resources .
-        cp -r ../translations .
+        cp -r resources    build/ || true
+        cp -r translations build/ || true
+        cp -r voices       build/ || true
       shell: bash
 
-    - name: Upload Deployed Folder
+    - name: Verify bundle integrity
+      run: |
+        test -f build/rssreader.exe                        || (echo "❌ rssreader.exe missing" && exit 1)
+        test -f build/Qt5Multimedia.dll                    || (echo "❌ Qt5Multimedia.dll missing" && exit 1)
+        test -f build/voices/piper/piper.exe               || (echo "❌ piper.exe missing" && exit 1)
+        test -f rsss/voices/ar_JO-kareem-low.onnx          || (echo "❌ model missing" && exit 1)
+        test -f rsss/voices/ar_JO-kareem-low.onnx.json     || (echo "❌ model config missing" && exit 1)
+        echo "✅ Bundle complete and verified"
+      shell: bash
+
+    - name: Upload artifacts
       uses: actions/upload-artifact@v4
       with:
-        name: windows-deployed
-        path: build/
+        name: RSSReader-windows
+        path: |
+          build/
+          rsss/

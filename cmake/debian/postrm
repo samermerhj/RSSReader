@@ -1,6 +1,7 @@
 #!/bin/sh
-set -e
-if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+set -u
+
+if [ "${1:-}" = "remove" ] || [ "${1:-}" = "purge" ]; then
     if command -v update-icon-caches >/dev/null 2>&1; then
         update-icon-caches /usr/share/icons/hicolor || true
     fi
@@ -8,4 +9,9 @@ if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
         update-desktop-database /usr/share/applications || true
     fi
 fi
+
+# ملاحظة: لا نحذف ~/rsss/ لأنه يحتوي بيانات المستخدم
+# (أرشيف الأخبار، إعدادات التصنيف، نماذج Piper)
+
+#DEBHELPER#
 exit 0

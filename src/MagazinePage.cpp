@@ -29,7 +29,7 @@
 #include <QSharedPointer>
 #include <QPair>
 #include <QRegularExpression>
-#include <QCoreApplication>
+#include <QCoreApplication>  // 🔥 للتأكد من وجودها
 
 /**
  * Copyright (C) 2026 Samer Merhj <mjosak7@gmail.com>
@@ -71,9 +71,10 @@ static QString detectLanguage(const QString &text) {
     return "en";
 }
 
-// دالة ترجمة موحدة تستخدم السياق الصحيح (MainWindow)
+// 🔥 دالة ترجمة موحدة تستخدم السياق الصحيح (MainWindow)
 static QString getTranslatedCategory(const QString &cat)
 {
+    // الترجمات موجودة في سياق MainWindow
     if (cat == "politics") return QCoreApplication::translate("MainWindow", "politics");
     if (cat == "sports") return QCoreApplication::translate("MainWindow", "sports");
     if (cat == "health") return QCoreApplication::translate("MainWindow", "health");
@@ -93,11 +94,11 @@ MagazinePage::MagazinePage(QWidget *parent)
     networkManager = new QNetworkAccessManager(this);
     connect(networkManager, &QNetworkAccessManager::finished,
             this, &MagazinePage::onImageLoaded);
-
+    
     imageCache.setMaxCost(30 * 1024 * 1024);
-
+    
     initUI();
-
+    
     showLoadingMessage(tr("📖 Welcome! Your daily magazine will appear here."));
 }
 
@@ -111,7 +112,7 @@ void MagazinePage::initUI()
     QVBoxLayout *mainLayout = new QVBoxLayout(this);
     mainLayout->setContentsMargins(0, 0, 0, 0);
     mainLayout->setSpacing(0);
-
+    
     loadingLabel = new QLabel(this);
     loadingLabel->setAlignment(Qt::AlignCenter);
     loadingLabel->setStyleSheet(R"(
@@ -149,7 +150,7 @@ void MagazinePage::initUI()
 
     container = new QWidget(scrollArea);
     container->setStyleSheet("background: #f8f9fa;");
-
+    
     gridLayout = new QGridLayout(container);
     gridLayout->setContentsMargins(20, 20, 20, 20);
     gridLayout->setSpacing(25);
@@ -163,7 +164,7 @@ void MagazinePage::initUI()
 void MagazinePage::buildMagazine(const QList<NewsItem> &articles)
 {
     clearMagazine();
-
+    
     if (articles.isEmpty()) {
         showLoadingMessage(tr("📭 No news to display in today's magazine."));
         return;
@@ -171,7 +172,7 @@ void MagazinePage::buildMagazine(const QList<NewsItem> &articles)
 
     loadingLabel->setVisible(false);
     scrollArea->setVisible(true);
-
+    
     int columns = (width() > 1200) ? 3 : 2;
     int row = 0, col = 0;
     totalImages = articles.size();
@@ -227,9 +228,11 @@ void MagazinePage::createCard(const NewsItem &item, int row, int col)
     infoLayout->setContentsMargins(12, 10, 12, 12);
     infoLayout->setSpacing(5);
 
+    // --- استخدام اللغة الصحيحة ---
     QString langCode = detectLanguage(item.title + " " + item.description);
     QString category = IconManager::instance()->classifyNews(item.title, item.description, langCode);
 
+    // 🔥 التصنيف المكتوب تحت الصورة (معرب)
     QLabel *categoryLabel = new QLabel(getTranslatedCategory(category), infoWidget);
     categoryLabel->setStyleSheet(QString(R"(
         QLabel {
@@ -310,7 +313,7 @@ void MagazinePage::createCard(const NewsItem &item, int row, int col)
         }
 
         QWidget *altBar = new QWidget(card);
-        altBar->setStyleSheet("background: transparent;");
+        altBar->setStyleSheet("background: transparent;");   
         altBar->setFixedWidth(110);
         QVBoxLayout *altLayout = new QVBoxLayout(altBar);
         altLayout->setContentsMargins(6, 6, 6, 6);
@@ -336,6 +339,7 @@ void MagazinePage::createCard(const NewsItem &item, int row, int col)
                 }
                 QPushButton:hover { border: 2px solid white; }
             )").arg(color));
+            // 🔥 الأزرار البديلة معربة
             btn->setText(getTranslatedCategory(altCat));
 
             connect(btn, &QPushButton::clicked, this, [this, item, altCat, imageLabel, categoryLabel, altBar, langCode]() {
@@ -375,7 +379,7 @@ void MagazinePage::addCardAnimation(QWidget *card, int delay)
     animation->setStartValue(0.0);
     animation->setEndValue(1.0);
     animation->setEasingCurve(QEasingCurve::OutCubic);
-
+    
     QTimer::singleShot(delay, [animation]() { animation->start(); });
     connect(animation, &QPropertyAnimation::finished, animation, &QPropertyAnimation::deleteLater);
 }
@@ -442,10 +446,10 @@ bool MagazinePage::loadImageFromCache(const QString &url, QLabel *targetLabel)
         targetLabel->setText("");
         return true;
     }
-
+    
     QString cachePath = ResourceManager::getCachePath() + "/images/";
     QString filePath = cachePath + key + ".jpg";
-
+    
     if (QFile::exists(filePath)) {
         QPixmap pixmap;
         if (pixmap.load(filePath)) {
@@ -470,7 +474,7 @@ void MagazinePage::saveImageToCache(const QString &url, const QByteArray &data)
         int imageSize = pixmap->width() * pixmap->height() * (pixmap->depth() / 8);
         imageCache.insert(key, pixmap, imageSize);
     }
-
+    
     QString cachePath = ResourceManager::getCachePath() + "/images/";
     QDir cacheDir(cachePath);
     if (!cacheDir.exists()) {
@@ -486,8 +490,7 @@ void MagazinePage::saveImageToCache(const QString &url, const QByteArray &data)
 
 QString MagazinePage::getCacheKey(const QString &url) const
 {
-    return 
-    QString(QCryptographicHash::hash(url.toUtf8(), QCryptographicHash::Md5).toHex());
+    return QString(QCryptographicHash::hash(url.toUtf8(), QCryptographicHash::Md5).toHex());
 }
 
 QString MagazinePage::getCategoryForNews(const NewsItem &item) const
@@ -496,7 +499,6 @@ QString MagazinePage::getCategoryForNews(const NewsItem &item) const
     return IconManager::instance()->classifyNews(item.title, item.description, langCode);
 }
 
-// 🔥 تم التعديل: إضافة imageCache.clear() لمنع تسرب الذاكرة
 void MagazinePage::clearMagazine()
 {
     while (gridLayout->count()) {
@@ -507,10 +509,6 @@ void MagazinePage::clearMagazine()
     pendingImages.clear();
     loadingCount = 0;
     totalImages = 0;
-
-    // 🔥 منع تسرب الذاكرة: مسح الكاش عند تفريغ المجلة
-    imageCache.clear();
-
     scrollArea->setVisible(false);
     loadingLabel->setVisible(true);
 }

@@ -12,7 +12,6 @@
 #include <QShowEvent>
 #include <QLabel>
 #include <QMap>
-#include <QSet>
 #include "DatabaseManager.h"
 #include "NewsTicker.h"
 #include "MagazinePage.h"
@@ -20,7 +19,7 @@
 #include "SettingsDialog.h"
 #include "IconManager.h"
 #include "ImageDatabase.h"
-
+#include "VoiceReader.h"
 /**
  * Copyright (C) 2026 Samer Merhj <mjosak7@gmail.com>
  *
@@ -57,37 +56,40 @@ protected:
     void showEvent(QShowEvent *event) override;
 
 private slots:
-    // ========== جلب الأخبار ==========
+    // جلب الأخبار
     void loadFeeds();
-    void addArticleImmediately(const NewsItem &item);           // 🔥 التحميل التدريجي
     void onFeedFetched(const QString &sourceName, const QList<NewsItem> &articles);
     void onFetchError(const QString &sourceName, const QString &error);
+    void onAllFeedsFetched(const QList<NewsItem> &allArticles);
 
-    // ========== إدارة المصادر ==========
+    // إدارة المصادر
     void onSourceChanged(int index);
     void showAddSourceDialog();
     void deleteCurrentSource();
     void showPrevFeed();
     void showNextFeed();
 
-    // ========== الأرشيف والمجلة ==========
+    // الأرشيف والمجلة
     void showArchiveDialog();
     void showYesterdayNews();
     void saveCurrentNews();
     void showSettingsDialog();
     void switchToMagazineMode();
     void checkMagazineTimes();
-
-    // ========== البحث ==========
-    void showSearchDialog();                                     // 🔥 جديد
-
-    // ========== أوضاع العرض ==========
+    void showSearchDialog();
+    // أوضاع العرض      
     void autoRefresh();
     void showNormalMode();
     void showMagazineMode();
+    
+      // ========== ميزة الصوت ==========
+    void toggleVoiceReading();
+    void onTickerNewsChanged(const QString &title);
+    void onVoiceReadingFinished();
 
-    // ========== الإعدادات ==========
+    // الإعدادات
     void applySettings();
+    // حول
     void showAboutDialog();
 
 private:
@@ -97,14 +99,12 @@ private:
     QList<QPair<QString, QString>> sources;
     int currentSourceIndex;
     QList<NewsItem> currentArticles;
+    QList<NewsItem> allFetchedArticles;
     QList<NewsItem> groupedArticles;
 
     // ========== نظام التراكم الذكي ==========
-    QMap<QString, QList<NewsItem>> sourceNewsMap;               // آخر أخبار كل مصدر
-    QList<NewsItem> allDisplayedNews;                           // القائمة المعروضة
-
-    // ========== منع التكرار داخل المصدر ==========
-    QMap<QString, QSet<QString>> seenLinksPerSource;            // 🔥 جديد
+    QMap<QString, QList<NewsItem>> sourceNewsMap;   // آخر أخبار كل مصدر
+    QList<NewsItem> allDisplayedNews;               // القائمة المعروضة
 
     // ========== مكونات الواجهة الرئيسية ==========
     QWidget *titleBar;
@@ -128,7 +128,7 @@ private:
     QPushButton *moreBtn;
     QMenu *moreMenu;
     QLabel *statusLabel;
-    QLabel *statusIndicator;
+    QLabel *statusIndicator;    // مؤشر الحالة (ضوء)
 
     // ========== علبة النظام ==========
     QSystemTrayIcon *trayIcon;
@@ -149,6 +149,11 @@ private:
     int dailySaveLimit;
     int todaySavedCount;
     QDate lastSaveDate;
+    
+     // ========== ميزة الصوت ==========
+    VoiceReader *voiceReader;
+    bool voiceEnabled;
+    QPushButton *voiceBtn;
 
     // ========== دوال مساعدة خاصة ==========
     void initUI();
@@ -162,6 +167,8 @@ private:
     QString getCategoryColor(const QString &category) const;
     QPushButton* createButton(const QString &text, const QString &color, const QString &hover, const QString &icon = "");
 
+    void createVoiceReaderFromSettings();   // ✨ جديد 
+  
     // ========== دوال مؤشر الحالة ==========
     void setStatusIndicator(const QString &color);
 

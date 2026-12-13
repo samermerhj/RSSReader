@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QDateTime>
 
+
 /**
  * Copyright (C) 2026 Samer Merhj <mjosak7@gmail.com>
  *
@@ -20,13 +21,10 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-
 DatabaseManager::DatabaseManager(const QString &dbPath, QObject *parent)
     : QObject(parent)
 {
-    Q_UNUSED(dbPath);
-
-    // استخدام المسار الموحد من ResourceManager
+    // تجاهل dbPath الوارد واستخدم المسار الموحد
     QString effectivePath = ResourceManager::getDataPath() + "/rss_archive.db";
     db = QSqlDatabase::addDatabase("QSQLITE");
     db.setDatabaseName(effectivePath);
@@ -64,10 +62,6 @@ void DatabaseManager::initDB()
         if (!query.exec(createSQL)) {
             qWarning() << "فشل إنشاء جدول news_archive:" << query.lastError().text();
         }
-
-        // 🔥 إنشاء فهرس على العنوان لتسريع البحث
-        QSqlQuery idxQuery(db);
-        idxQuery.exec("CREATE INDEX IF NOT EXISTS idx_news_title ON news_archive(title)");
     } else {
         // التأكد من وجود عمود image_url (للتحديث من إصدار سابق)
         if (!columnExists("news_archive", "image_url")) {
@@ -91,10 +85,10 @@ void DatabaseManager::initDB()
 
         // إدراج مصادر افتراضية (يمكن للمستخدم تعديلها لاحقاً)
         QList<QPair<QString, QString>> defaults = {
-            {"BBC علوم", "http://www.bbc.co.uk/arabic/scienceandtech/index.xml"},
-            {"روسيا اليوم", "https://arabic.rt.com/rss/"},
-            {"سكاي نيوز عربية", "https://www.skynewsarabia.com/rss"}
-        };
+        {"BBC علوم", "http://www.bbc.co.uk/arabic/scienceandtech/index.xml"},
+        {"روسيا اليوم", "https://arabic.rt.com/rss/"},
+        {"سكاي نيوز عربية", "https://www.skynewsarabia.com/rss"}
+    };
         for (const auto &pair : defaults) {
             addSource(pair.first, pair.second);
         }
@@ -265,7 +259,19 @@ QList<NewsItem> DatabaseManager::getLatestNews(int limit) const
     return items;
 }
 
-// 🔥 البحث في الأرشيف
+bool DatabaseManager::deleteOldNews(int daysToKeep)
+{
+    QDate cutoff = QDate::currentDate().addDays(-daysToKeep);
+    QSqlQuery query(db);
+    query.prepare("DELETE FROM news_archive WHERE archive_date < :cutoff");
+    query.bindValue(":cutoff", cutoff.toString(Qt::ISODate));
+    if (!query.exec()) {
+        qWarning() << "deleteOldNews فشل:" << query.lastError().text();
+        return false;
+    }
+    return true;
+}
+
 QList<NewsItem> DatabaseManager::searchNews(const QString &query_text) const
 {
     QList<NewsItem> items;
@@ -304,18 +310,6 @@ QList<NewsItem> DatabaseManager::searchNews(const QString &query_text) const
     return items;
 }
 
-bool DatabaseManager::deleteOldNews(int daysToKeep)
-{
-    QDate cutoff = QDate::currentDate().addDays(-daysToKeep);
-    QSqlQuery query(db);
-    query.prepare("DELETE FROM news_archive WHERE archive_date < :cutoff");
-    query.bindValue(":cutoff", cutoff.toString(Qt::ISODate));
-    if (!query.exec()) {
-        qWarning() << "deleteOldNews فشل:" << query.lastError().text();
-        return false;
-    }
-    return true;
-}
 
 QStringList DatabaseManager::getDistinctDates() const
 {

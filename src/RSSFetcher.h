@@ -7,8 +7,6 @@
 #include <QXmlStreamReader>
 #include <QList>
 #include <QPair>
-#include <QMap>
-#include <QDateTime>
 #include "DatabaseManager.h"
 
 /**
@@ -31,34 +29,46 @@ class RSSFetcher : public QObject
 {
     Q_OBJECT
 public:
-    explicit RSSFetcher(QObject *parent = nullptr);
-    ~RSSFetcher();
+    explicit RSSFetcher(DatabaseManager *dbManager, QObject *parent = nullptr);
 
     // جلب مصدر واحد
     void fetchFeed(const QString &url, const QString &sourceName);
+    
+    // جلب جميع المصادر (يتم إرسال إشارة allFeedsFetched عند الانتهاء)
+    void fetchAllFeeds(const QList<QPair<QString, QString>> &sources);
 
 signals:
-    // يُرسل لكل خبر فور تحليله (التحميل التدريجي)
-    void articleReady(const NewsItem &item);
-
-    // يُرسل بعد انتهاء تحليل المصدر بالكامل
+    // يتم إرسالها عند جلب مصدر واحد بنجاح
     void feedFetched(const QString &sourceName, const QList<NewsItem> &articles);
-
-    // يُرسل عند حدوث خطأ (مع رسالة محددة)
+    
+    // عند حدوث خطأ في مصدر معين
     void fetchError(const QString &sourceName, const QString &error);
+    
+    // عند الانتهاء من جلب جميع المصادر (مع قائمة بجميع الأخبار)
+    void allFeedsFetched(const QList<NewsItem> &allArticles);
 
 private slots:
     void onReplyFinished(QNetworkReply *reply);
 
 private:
     QNetworkAccessManager *networkManager;
-
-    // التخزين المؤقت: آخر وقت جلب لكل مصدر
-    QMap<QString, QDateTime> lastFetchTime;
+    DatabaseManager *dbManager;
+    
+    // قائمة المصادر المعلقة (لحساب عدد المصادر المنتهية)
+    QList<QPair<QString, QString>> pendingSources;
+    int totalFeeds;
+    int finishedFeeds;
+    
+    // تخزين مؤقت لجميع الأخبار المجلوبة
+    QList<NewsItem> allFetchedArticles;
 
     // دوال مساعدة
     QList<NewsItem> parseFeed(QXmlStreamReader &xml, const QString &sourceName);
-    QString getDetailedErrorMessage(QNetworkReply::NetworkError error, const QString &defaultMsg);
+    
+    QString extractImageUrl(const QString &description, const QString &sourceUrl);
+    void saveArticles(const QList<NewsItem> &articles);
+    QString cleanHtml(const QString &html);
+    QString extractTextFromElement(QXmlStreamReader &xml);
 };
 
 #endif // RSSFETCHER_H

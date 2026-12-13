@@ -1,12 +1,11 @@
 #include "RSSFetcher.h"
 #include <QUrl>
 #include <QDateTime>
+#include <QRegularExpression>
 #include <QDebug>
 #include <QNetworkReply>
 #include <QSslConfiguration>
 #include <QSslSocket>
-#include <QThread>
-#include <QtConcurrent>
 
 /**
  * Copyright (C) 2026 Samer Merhj <mjosak7@gmail.com>
@@ -25,22 +24,15 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-RSSFetcher::RSSFetcher(QObject *parent)
+RSSFetcher::RSSFetcher(DatabaseManager *dbManager, QObject *parent)
     : QObject(parent)
+    , dbManager(dbManager)
+    , totalFeeds(0)
+    , finishedFeeds(0)
 {
     networkManager = new QNetworkAccessManager(this);
-    networkManager->setTransferTimeout(15000); // 15 ثانية
-
     connect(networkManager, &QNetworkAccessManager::finished,
             this, &RSSFetcher::onReplyFinished);
-}
-
-RSSFetcher::~RSSFetcher()
-{
-    // إلغاء الطلبات المعلقة لتفادي تسرب الذاكرة
-    if (networkManager) {
-        networkManager->deleteLater();
-    }
 }
 
 void RSSFetcher::fetchFeed(const QString &url, const QString &sourceName)
@@ -51,8 +43,7 @@ void RSSFetcher::fetchFeed(const QString &url, const QString &sourceName)
 
     // ---------- إصلاحات HTTPS ----------
     // 1. تفعيل اتباع إعادة التوجيه (Redirects)
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                         QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
 
     // 2. فرض استخدام TLS 1.2 أو أحدث (مهم جداً لويندوز 7)
     QSslConfiguration sslConfig = QSslConfiguration::defaultConfiguration();
@@ -65,106 +56,84 @@ void RSSFetcher::fetchFeed(const QString &url, const QString &sourceName)
     reply->setProperty("sourceUrl", url);
 }
 
-QString RSSFetcher::getDetailedErrorMessage(QNetworkReply::NetworkError error, const QString &defaultMsg)
+void RSSFetcher::fetchAllFeeds(const QList<QPair<QString, QString>> &sources)
 {
-    switch (error) {
-        case QNetworkReply::SslHandshakeFailedError:
-            return tr("فشل الاتصال الآمن (SSL).\n"
-                      "تأكد من تحديث النظام أو تثبيت OpenSSL 1.1.x بجانب التطبيق.");
-        case QNetworkReply::TimeoutError:
-        case QNetworkReply::OperationCanceledError:
-            return tr("انتهت مهلة الاتصال. تحقق من اتصالك بالإنترنت وحاول مرة أخرى.");
-        case QNetworkReply::HostNotFoundError:
-            return tr("تعذر العثور على الخادم. تأكد من صحة رابط المصدر.");
-        case QNetworkReply::ConnectionRefusedError:
-            return tr("تم رفض الاتصال من الخادم.");
-        case QNetworkReply::RemoteHostClosedError:
-            return tr("أغلق الخادم الاتصال قبل اكتمال الجلب.");
-        case QNetworkReply::ContentNotFoundError:
-            return tr("المحتوى غير موجود على الخادم (404).");
-        case QNetworkReply::UnknownNetworkError:
-            return tr("خطأ شبكة غير معروف. تحقق من اتصالك.");
-        default:
-            return defaultMsg;
+    if (sources.isEmpty()) {
+        emit allFeedsFetched(QList<NewsItem>());
+        return;
+    }
+
+    pendingSources = sources;
+    totalFeeds = sources.size();
+    finishedFeeds = 0;
+    allFetchedArticles.clear();
+
+    networkManager->setTransferTimeout(10000);  // 10 seconds
+
+    for (const auto &pair : sources) {
+        fetchFeed(pair.second, pair.first);
     }
 }
+
+
 
 void RSSFetcher::onReplyFinished(QNetworkReply *reply)
 {
     QString sourceName = reply->property("sourceName").toString();
-
+    QString sourceUrl = reply->property("sourceUrl").toString();
+    
     if (sourceName.isEmpty()) {
         reply->deleteLater();
         return;
     }
 
     if (reply->error() != QNetworkReply::NoError) {
-        QString errorMsg = getDetailedErrorMessage(reply->error(), reply->errorString());
-        qWarning() << "❌ خطأ في" << sourceName << ":" << errorMsg;
-        emit fetchError(sourceName, errorMsg);
-        reply->deleteLater();
-        return;
-    }
-
-    QByteArray data = reply->readAll();
-    reply->deleteLater();
-
-    // ============ تحليل XML في خيط منفصل ============
-    // نستخدم QXmlStreamReader (أسرع من QDomDocument وأقل استهلاكاً للذاكرة)
-    QXmlStreamReader xml(data);
-
-    // نستخدم QtConcurrent لنقل التحليل إلى خيط منفصل
-    // (نرسل الأخبار واحدة تلو الأخرى عبر articleReady)
-    QList<NewsItem> articles = parseFeed(xml, sourceName);
-
-    // تصفية الأخبار الجديدة فقط (بناءً على وقت آخر جلب)
-    QDateTime lastFetch = lastFetchTime.value(sourceName);
-    QList<NewsItem> newArticles;
-
-    for (const NewsItem &item : articles) {
-        QDateTime pubDate = QDateTime::fromString(item.pubDate, Qt::RFC2822Date);
-        if (!pubDate.isValid()) {
-            pubDate = QDateTime::fromString(item.pubDate, Qt::ISODate);
-        }
-        if (!pubDate.isValid()) {
-            // إذا لم نتمكن من قراءة التاريخ، نعتبره جديداً
-            newArticles.append(item);
-            continue;
-        }
-        if (!lastFetch.isValid() || pubDate > lastFetch) {
-            newArticles.append(item);
-        }
-    }
-
-    lastFetchTime[sourceName] = QDateTime::currentDateTime();
-
-    if (!newArticles.isEmpty()) {
-        emit feedFetched(sourceName, newArticles);
-    } else if (!articles.isEmpty()) {
-        // لا أخبار جديدة، لكن لا نعتبرها خطأً
-        qDebug() << "ℹ️ لا أخبار جديدة من" << sourceName;
-        emit feedFetched(sourceName, QList<NewsItem>());
+        emit fetchError(sourceName, reply->errorString());
     } else {
-        emit fetchError(sourceName, tr("لا توجد مقالات في هذا المصدر"));
+        QByteArray data = reply->readAll();
+        QXmlStreamReader xml(data);
+        QList<NewsItem> articles = parseFeed(xml, sourceName);
+        
+        for (NewsItem &item : articles) {
+            if (item.imageUrl.isEmpty() && !item.description.isEmpty()) {
+                item.imageUrl = extractImageUrl(item.description, sourceUrl);
+            }
+        }
+        
+        if (!articles.isEmpty()) {
+            saveArticles(articles);
+            allFetchedArticles.append(articles);
+            emit feedFetched(sourceName, articles);
+        } else {
+            emit fetchError(sourceName, tr("لا توجد مقالات في هذا المصدر"));
+        }
+    }
+
+    reply->deleteLater();
+    finishedFeeds++;
+    
+    if (finishedFeeds == totalFeeds) {
+        emit allFeedsFetched(allFetchedArticles);
     }
 }
 
 QList<NewsItem> RSSFetcher::parseFeed(QXmlStreamReader &xml, const QString &sourceName)
 {
     QList<NewsItem> items;
-
-    qDebug() << "🔍 بدء تحليل الخلاصة:" << sourceName;
-
+    
+    qDebug() << "بدء تحليل الخلاصة:" << sourceName;
+    
     while (!xml.atEnd() && !xml.hasError()) {
         QXmlStreamReader::TokenType token = xml.readNext();
-
+        
         if (token == QXmlStreamReader::StartDocument) {
             continue;
         }
-
+        
         if (token == QXmlStreamReader::StartElement) {
             QString elementName = xml.name().toString();
-
+            qDebug() << "العنصر الجذر:" << elementName;
+            
             // ====== RSS 2.0 ======
             if (elementName == "rss") {
                 while (!xml.atEnd() && !xml.hasError()) {
@@ -173,19 +142,19 @@ QList<NewsItem> RSSFetcher::parseFeed(QXmlStreamReader &xml, const QString &sour
                         break;
                     }
                 }
-
+                
                 while (!xml.atEnd() && !xml.hasError()) {
                     xml.readNext();
                     if (xml.isStartElement() && xml.name() == "item") {
                         NewsItem item;
                         item.source = sourceName;
-
+                        
                         while (!xml.atEnd() && !xml.hasError()) {
                             xml.readNext();
-
+                            
                             if (xml.isStartElement()) {
                                 QString tag = xml.name().toString();
-
+                                
                                 if (tag == "title") {
                                     item.title = xml.readElementText().trimmed();
                                 } else if (tag == "description") {
@@ -200,13 +169,13 @@ QList<NewsItem> RSSFetcher::parseFeed(QXmlStreamReader &xml, const QString &sour
                                         item.imageUrl = xml.attributes().value("url").toString();
                                     }
                                     xml.skipCurrentElement();
-                                } else if (tag == "content") {
+                                } else if (tag == "media:content" || tag == "content") {
                                     QString medium = xml.attributes().value("medium").toString();
                                     if (medium == "image" || medium.isEmpty()) {
                                         item.imageUrl = xml.attributes().value("url").toString();
                                     }
                                     xml.skipCurrentElement();
-                                } else if (tag == "thumbnail") {
+                                } else if (tag == "media:thumbnail") {
                                     if (item.imageUrl.isEmpty()) {
                                         item.imageUrl = xml.attributes().value("url").toString();
                                     }
@@ -216,11 +185,10 @@ QList<NewsItem> RSSFetcher::parseFeed(QXmlStreamReader &xml, const QString &sour
                                 break;
                             }
                         }
-
+                        
                         if (!item.title.isEmpty() && !item.link.isEmpty()) {
                             items.append(item);
-                            // 🔥 التحميل التدريجي: إرسال الخبر فوراً
-                            emit articleReady(item);
+                            qDebug() << "تم العثور على خبر:" << item.title.left(50) << "...";
                         }
                     } else if (xml.isEndElement() && xml.name() == "channel") {
                         break;
@@ -231,17 +199,17 @@ QList<NewsItem> RSSFetcher::parseFeed(QXmlStreamReader &xml, const QString &sour
             else if (elementName == "feed") {
                 while (!xml.atEnd() && !xml.hasError()) {
                     xml.readNext();
-
+                    
                     if (xml.isStartElement() && xml.name() == "entry") {
                         NewsItem item;
                         item.source = sourceName;
-
+                        
                         while (!xml.atEnd() && !xml.hasError()) {
                             xml.readNext();
-
+                            
                             if (xml.isStartElement()) {
                                 QString tag = xml.name().toString();
-
+                                
                                 if (tag == "title") {
                                     item.title = xml.readElementText().trimmed();
                                 } else if (tag == "summary" || tag == "content") {
@@ -267,26 +235,95 @@ QList<NewsItem> RSSFetcher::parseFeed(QXmlStreamReader &xml, const QString &sour
                                 break;
                             }
                         }
-
+                        
                         if (!item.title.isEmpty() && !item.link.isEmpty()) {
                             items.append(item);
-                            // 🔥 التحميل التدريجي
-                            emit articleReady(item);
+                            qDebug() << "تم العثور على خبر Atom:" << item.title.left(50) << "...";
                         }
                     } else if (xml.isEndElement() && xml.name() == "feed") {
                         break;
                     }
                 }
             } else {
+                qDebug() << "تنسيق غير معروف:" << elementName;
                 xml.skipCurrentElement();
             }
         }
     }
-
+    
     if (xml.hasError()) {
-        qWarning() << "❌ خطأ في تحليل XML:" << xml.errorString();
+        qDebug() << "خطأ في تحليل XML:" << xml.errorString();
     }
-
-    qDebug() << "✅ انتهى تحليل الخلاصة، تم العثور على" << items.size() << "خبراً";
+    
+    qDebug() << "انتهى تحليل الخلاصة، تم العثور على" << items.size() << "خبراً";
     return items;
+}
+
+QString RSSFetcher::extractImageUrl(const QString &description, const QString &sourceUrl)
+{
+    if (description.isEmpty()) return QString();
+    
+    QRegularExpression regex("<img[^>]+src\\s*=\\s*[\"']([^\"']+)[\"']", 
+                            QRegularExpression::CaseInsensitiveOption);
+    QRegularExpressionMatchIterator it = regex.globalMatch(description);
+    
+    while (it.hasNext()) {
+        QRegularExpressionMatch match = it.next();
+        QString url = match.captured(1);
+        
+        if (!url.isEmpty() && !url.startsWith("data:")) {
+            if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                QUrl baseUrl(sourceUrl);
+                QString basePath = baseUrl.toString(QUrl::RemovePath);
+                if (!basePath.endsWith('/')) basePath += '/';
+                
+                if (url.startsWith("//")) {
+                    url = "https:" + url;
+                } else if (url.startsWith("/")) {
+                    url = baseUrl.scheme() + "://" + baseUrl.host() + url;
+                } else {
+                    url = basePath + url;
+                }
+            }
+            return url;
+        }
+    }
+    
+    return QString();
+}
+
+QString RSSFetcher::cleanHtml(const QString &html)
+{
+    QString clean = html;
+    clean.remove(QRegularExpression("<[^>]*>"));
+    clean.replace("&nbsp;", " ");
+    clean.replace("&amp;", "&");
+    clean.replace("&lt;", "<");
+    clean.replace("&gt;", ">");
+    clean.replace("&quot;", "\"");
+    clean.replace("&apos;", "'");
+    clean.replace(QRegularExpression("\\s+"), " ");
+    return clean.trimmed();
+}
+
+QString RSSFetcher::extractTextFromElement(QXmlStreamReader &xml)
+{
+    QString text;
+    while (!xml.atEnd()) {
+        xml.readNext();
+        if (xml.isEndElement()) break;
+        if (xml.isCharacters()) {
+            text += xml.text().toString();
+        }
+    }
+    return text.trimmed();
+}
+
+void RSSFetcher::saveArticles(const QList<NewsItem> &articles)
+{
+    for (const NewsItem &item : articles) {
+        NewsItem cleanItem = item;
+        cleanItem.description = cleanHtml(item.description);
+        dbManager->saveArticle(cleanItem);
+    }
 }
